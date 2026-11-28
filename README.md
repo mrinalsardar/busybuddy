@@ -9,7 +9,7 @@ The app modules live under `lib/features/`:
 - **Onboarding and shop profile** (`profile`): create a shop, choose its type (`shoes`, `fashion`, `grocery` or `general`), or join an existing shop with an invite code.
 - **Sign-in** (`auth`): sign in with an emailed one-time code. Only available when a backend is configured (see [Backend](#backend)).
 - **Inventory** (`inventory`): add, edit, search and filter products, with optional variants and expiry dates depending on the shop type. Products are archived, not deleted, once they have been sold. Stock changes are recorded as stock movements.
-- **Point of sale** (`sales`): build a cart, edit the price of a line and charge the sale. Selling beyond stock is rejected unless the shop allows it.
+- **Point of sale** (`sales`): build a cart, edit the price of a line and charge the sale. Open cart lines pick up product name changes. A changed product price does not change a line's price: the line shows "Price is now X", which you can tap to use the new price. Selling beyond stock is rejected unless the shop allows it.
 - **Sales history** (`sales`): list of recorded sales; tap a sale to see its line items, payment and totals.
 - **Settings** (`settings`): choose a Light, Dark or System theme (System, the default, follows the device setting; the choice is saved on the device, is not synced, and staff can change it too), allow selling beyond stock, currency and decimal places (locked once the shop has products or sales), staff invite codes (owner only) and sign-out.
 
