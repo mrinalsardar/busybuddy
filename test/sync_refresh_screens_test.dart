@@ -343,10 +343,10 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.add).at(1));
     await _settle(tester);
-    await tester.tap(find.text('Strap'));
+    await tester.tap(find.text('Strap').first); // The tile; the line shows it too.
     await _settle(tester);
     expect([for (final i in cart.items) i.qty], [2, 3]);
-    expect(cart.items.first.product.name, 'Belt');
+    expect(cart.items.first.product.name, 'Strap');
     expect(cart.items.first.unitPriceMinor, 500);
 
     await _synced(tester, "UPDATE product_variant SET stock_qty = 1 WHERE id = 'v1'");
@@ -369,7 +369,7 @@ void main() {
     final cart = ProviderScope.containerOf(tester.element(find.byType(PosScreen))).read(cartProvider);
     await tester.tap(find.text('Belt'));
     await _settle(tester);
-    cart.updatePrice('p2', 123);
+    cart.updatePrice('p2', 123, suggestedMinor: 500);
     await tester.tap(find.text('Shoe'));
     await _settle(tester);
     expect(find.text('2 in stock'), findsOneWidget);
@@ -389,6 +389,154 @@ void main() {
     expect(added.unitPriceMinor, 900);
     expect(added.available, 8);
     expect(cart.items.first.unitPriceMinor, 123);
+  });
+
+  String priceNotice(int minor) => 'Price is now ${_shop.money.format(minor)}';
+
+  for (final isVariant in [false, true]) {
+    _screenTest(
+        'a synced price change is offered on a ${isVariant ? 'variant' : 'plain'} line '
+        'and applied only when tapped', (tester) async {
+      await addProduct(tester, 'p1', 'Shoe', stock: isVariant ? 0 : 10);
+      if (isVariant) await addVariants(tester, [('v1', '40')]);
+      await _pump(tester, const PosScreen());
+      final cart =
+          ProviderScope.containerOf(tester.element(find.byType(PosScreen))).read(cartProvider);
+      await tester.tap(find.text('Shoe'));
+      await _settle(tester);
+      if (isVariant) {
+        await tester.tap(find.text('40'));
+        await _settle(tester);
+      }
+      expect(find.textContaining('Price is now'), findsNothing);
+
+      await _synced(tester,
+          "UPDATE product SET name = 'Boot', price_minor = 900, cost_price_minor = 300 WHERE id = 'p1'");
+
+      expect(find.text(isVariant ? 'Boot (40)' : 'Boot'), findsWidgets);
+      expect(cart.items.single.product.costPriceMinor, 300);
+      expect(cart.items.single.unitPriceMinor, 500);
+      expect(cart.items.single.lineTotalMinor, 500);
+      expect(cart.totalMinor, 500);
+      expect(find.text(priceNotice(900)), findsOneWidget);
+
+      await _synced(tester, "UPDATE product SET price_minor = 500 WHERE id = 'p1'");
+      expect(find.textContaining('Price is now'), findsNothing);
+
+      await _synced(tester, "UPDATE product SET price_minor = 700 WHERE id = 'p1'");
+      await tester.tap(find.text(priceNotice(700)));
+      await tester.pump();
+
+      expect(cart.items.single.unitPriceMinor, 700);
+      expect(cart.totalMinor, 700);
+      expect(find.textContaining('Price is now'), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+  }
+
+  _screenTest('a price set at the counter is not reported until the price changes', (tester) async {
+    await addProduct(tester, 'p1', 'Shoe');
+    await _pump(tester, const PosScreen());
+    final cart = ProviderScope.containerOf(tester.element(find.byType(PosScreen))).read(cartProvider);
+    await tester.tap(find.text('Shoe'));
+    await _settle(tester);
+    cart.updatePrice('p1', 450, suggestedMinor: 500);
+    await tester.pump();
+
+    await _synced(tester, "UPDATE product SET name = 'Boot' WHERE id = 'p1'");
+    expect(find.textContaining('Price is now'), findsNothing);
+
+    await _synced(tester, "UPDATE product SET price_minor = 900 WHERE id = 'p1'");
+    expect(find.text(priceNotice(900)), findsOneWidget);
+    expect(cart.totalMinor, 450);
+    // Setting the same price again changes nothing, so the notice stays.
+    cart.updatePrice('p1', 450, suggestedMinor: 900);
+    await tester.pump();
+    expect(find.text(priceNotice(900)), findsOneWidget);
+
+    // Back to the price the cashier chose to differ from.
+    await _synced(tester, "UPDATE product SET price_minor = 500 WHERE id = 'p1'");
+    expect(find.textContaining('Price is now'), findsNothing);
+
+    // A price set while the notice shows is a choice against the new price.
+    await _synced(tester, "UPDATE product SET price_minor = 900 WHERE id = 'p1'");
+    cart.updatePrice('p1', 800, suggestedMinor: 900);
+    await tester.pump();
+    expect(find.textContaining('Price is now'), findsNothing);
+    expect(cart.totalMinor, 800);
+  });
+
+  _screenTest('a price change synced while the price dialog is open is still offered',
+      (tester) async {
+    await addProduct(tester, 'p1', 'Shoe');
+    await _pump(tester, const PosScreen());
+    final cart = ProviderScope.containerOf(tester.element(find.byType(PosScreen))).read(cartProvider);
+    await tester.tap(find.text('Shoe'));
+    await _settle(tester);
+    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await _settle(tester);
+
+    await _synced(tester, "UPDATE product SET price_minor = 900 WHERE id = 'p1'");
+    await tester.enterText(
+        find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextFormField)),
+        '4.50');
+    await tester.pump();
+    expect(find.text('Suggested ${_shop.money.format(500)}'), findsOneWidget);
+    await tester.tap(find.text('Set'));
+    await _settle(tester);
+
+    expect(cart.items.single.unitPriceMinor, 450);
+    expect(find.text(priceNotice(900)), findsOneWidget);
+  });
+
+  _screenTest('an open cart line follows a product archived by sync', (tester) async {
+    await addProduct(tester, 'p1', 'Shoe');
+    await _pump(tester, const PosScreen());
+    final cart = ProviderScope.containerOf(tester.element(find.byType(PosScreen))).read(cartProvider);
+    await tester.tap(find.text('Shoe'));
+    await _settle(tester);
+
+    await _synced(tester,
+        "UPDATE product SET archived = 1, name = 'Boot', price_minor = 900, "
+        "cost_price_minor = 300 WHERE id = 'p1'");
+
+    expect(cart.items.single.displayName, 'Boot');
+    expect(cart.items.single.product.costPriceMinor, 300);
+    expect(cart.items.single.unitPriceMinor, 500);
+    expect(find.text(priceNotice(900)), findsOneWidget);
+  });
+
+  _screenTest('a product edit saved in the app reaches the open cart line', (tester) async {
+    await addProduct(tester, 'p1', 'Shoe');
+    await _pump(tester, const PosScreen());
+    final container = ProviderScope.containerOf(tester.element(find.byType(PosScreen)));
+    await tester.tap(find.text('Shoe'));
+    await _settle(tester);
+
+    await tester.runAsync(() => ProductDao().update(
+        const Product(
+            id: 'p1', profileId: 'shop-1', name: 'Boot', priceMinor: 900, stockQty: 10),
+        'p1'));
+    invalidateProductViews(container.invalidate);
+    await _settle(tester);
+
+    expect(container.read(cartProvider).items.single.displayName, 'Boot');
+    expect(find.text(priceNotice(900)), findsOneWidget);
+  });
+
+  _screenTest('an open cart line follows a synced variant label', (tester) async {
+    await addProduct(tester, 'p1', 'Shoe', stock: 0);
+    await addVariants(tester, [('v1', '40')]);
+    await _pump(tester, const PosScreen());
+    final cart = ProviderScope.containerOf(tester.element(find.byType(PosScreen))).read(cartProvider);
+    await tester.tap(find.text('Shoe'));
+    await _settle(tester);
+    await tester.tap(find.text('40'));
+    await _settle(tester);
+
+    await _synced(tester, "UPDATE product_variant SET size = '41' WHERE id = 'v1'");
+
+    expect(cart.items.single.displayName, 'Shoe (41)');
   });
 
   _screenTest('an invalidated product list still refreshes after the screen reopens',
