@@ -296,33 +296,43 @@ class _CartPanel extends ConsumerWidget {
                       child: Row(
                         children: [
                           Expanded(
-                            child: InkWell(
-                              onTap: () => _editPrice(context, cart, ci, money),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(ci.displayName,
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.w400,
-                                          fontSize: 13, color: context.colors.textPrimary),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis),
-                                  Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                InkWell(
+                                  onTap: () => _editPrice(context, cart, ci, money),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Flexible(child: Text('@ ${money.format(ci.unitPriceMinor)}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                      Text(ci.displayName,
                                           style: TextStyle(
                                               fontWeight: FontWeight.w400,
-                                              fontSize: 11,
-                                              color: context.colors.textSecondary))),
-                                      const SizedBox(width: 4),
-                                      Icon(Icons.edit_outlined,
-                                          size: 12, color: context.colors.textSecondary),
+                                              fontSize: 13, color: context.colors.textPrimary),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis),
+                                      Row(
+                                        children: [
+                                          Flexible(child: Text('@ ${money.format(ci.unitPriceMinor)}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                  fontWeight: FontWeight.w400,
+                                                  fontSize: 11,
+                                                  color: context.colors.textSecondary))),
+                                          const SizedBox(width: 4),
+                                          Icon(Icons.edit_outlined,
+                                              size: 12, color: context.colors.textSecondary),
+                                        ],
+                                      ),
                                     ],
                                   ),
-                                ],
-                              ),
+                                ),
+                                if (ci.changedPriceMinor case final price?)
+                                  _PriceNotice(
+                                    text: 'Price is now ${money.format(price)}',
+                                    onTap: () => cart.updatePrice(ci.cartKey, price),
+                                  ),
+                              ],
                             ),
                           ),
                           // Qty stepper
@@ -440,6 +450,36 @@ class _CartPanel extends ConsumerWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Says the product's price differs from a cart line's; a tap takes it.
+class _PriceNotice extends StatelessWidget {
+  final String text;
+  final VoidCallback onTap;
+  const _PriceNotice({required this.text, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.sync_rounded, size: 14, color: context.colors.accent),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(text,
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w600,
+                      color: context.colors.accent)),
+            ),
+          ],
         ),
       ),
     );

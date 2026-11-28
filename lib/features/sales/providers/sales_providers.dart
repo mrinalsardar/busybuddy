@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:uuid/uuid.dart';
+import '../../../core/dao/product_dao.dart';
 import '../../../core/models/product.dart';
 import '../../../core/models/product_variant.dart';
 import '../../../core/models/sale.dart';
@@ -12,22 +13,35 @@ import '../../inventory/providers/inventory_providers.dart';
 
 /// A single item in the POS cart.
 class CartItem {
-  final Product product;
-  final ProductVariant? variant;
+  /// The product and variant as last read; see [CartNotifier.refresh].
+  Product product;
+  ProductVariant? variant;
   int qty;
 
   /// Actual price per unit for this sale. Starts at the product's suggested
   /// price and can be changed at the counter.
   int unitPriceMinor;
 
+  /// The product price the line's price was last chosen against. A line price
+  /// that differs from it is deliberate, not a price change.
+  int _knownPriceMinor;
+
   /// Current stock on hand. Checkout re-checks it in the DB.
   int available;
 
   CartItem({required this.product, this.variant, this.qty = 1})
       : unitPriceMinor = product.priceMinor,
+        _knownPriceMinor = product.priceMinor,
         available = variant?.stockQty ?? product.stockQty;
 
   int get lineTotalMinor => qty * unitPriceMinor;
+
+  /// The product's price if it has changed and the line doesn't use it, else
+  /// null. The line keeps its price until the cashier sets another.
+  int? get changedPriceMinor {
+    final current = product.priceMinor;
+    return current == unitPriceMinor || current == _knownPriceMinor ? null : current;
+  }
 
   String get displayName {
     if (variant != null && variant!.displayName.isNotEmpty) {
@@ -115,11 +129,21 @@ class CartNotifier extends ChangeNotifier {
     return true;
   }
 
-  /// Takes the current stock (by product or variant id) into the lines; one no
-  /// longer stored has none. Quantities and prices stay.
-  void updateStock(Map<String, int> stockById) {
+  /// Takes the current products, variants and stock into the lines; a line no
+  /// longer stored has no stock. An archived or deleted product or variant
+  /// leaves the line's copy as it was. Quantities and line prices stay.
+  void refresh(ShopStock stock) {
     for (final item in _items) {
-      item.available = stockById[item.variant?.id ?? item.product.id] ?? 0;
+      final product = stock.products[item.product.id];
+      final variant = stock.variants[item.variant?.id];
+      item.available =
+          (item.variant == null ? product?.stockQty : variant?.stockQty) ?? 0;
+      if (product == null || product.archived) continue;
+      if (item.variant != null) {
+        if (variant == null) continue;
+        item.variant = variant;
+      }
+      item.product = product;
     }
     notifyListeners();
   }
@@ -128,7 +152,10 @@ class CartNotifier extends ChangeNotifier {
   void updatePrice(String cartKey, int unitPriceMinor) {
     final idx = _items.indexWhere((i) => i.cartKey == cartKey);
     if (idx < 0 || unitPriceMinor < 0) return;
-    _items[idx].unitPriceMinor = unitPriceMinor;
+    final item = _items[idx];
+    if (unitPriceMinor == item.unitPriceMinor) return;
+    item.unitPriceMinor = unitPriceMinor;
+    item._knownPriceMinor = item.product.priceMinor;
     notifyListeners();
   }
 
@@ -154,9 +181,9 @@ final cartProvider = ChangeNotifierProvider((ref) {
   final cart = CartNotifier(
       allowOversell: () => ref.read(activeProfileProvider).value?.allowOversell ?? false);
   ref.listen(authProvider, (_, _) => cart.clear());
-  ref.listen(stockQtyProvider, (_, next) {
+  ref.listen(shopStockProvider, (_, next) {
     final stock = next.value;
-    if (!next.isLoading && stock != null) cart.updateStock(stock);
+    if (!next.isLoading && stock != null) cart.refresh(stock);
   });
   return cart;
 });
@@ -211,6 +238,11 @@ Future<void> _checkout(Ref ref) async {
 }
 
 Future<void> _recordCart(Ref ref, CartNotifier cart, String profileId) async {
+  // A sync may not have reached the lines yet: the sale records the current
+  // names and cost prices.
+  cart.refresh(await ref.read(productDaoProvider).getShopStock(profileId));
+  if (cart.items.isEmpty) return;
+
   const uuid = Uuid();
   final saleId = uuid.v4();
   final now = DateTime.now();

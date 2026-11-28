@@ -439,6 +439,39 @@ void main() {
       expect((await ProductDao().getById(plain.id))!.priceMinor, 9999);
     });
 
+    for (final isVariant in [false, true]) {
+      test(
+          'a sync just before checkout records the current name and cost at the line price '
+          '(${isVariant ? 'variant' : 'plain'} line)', () async {
+        const shirt = Product(id: 'shirt', profileId: 'profile-1', name: 'Shirt', priceMinor: 500);
+        const medium = ProductVariant(
+            id: 'm', productId: 'shirt', profileId: 'profile-1', size: 'M', stockQty: 5);
+        if (isVariant) {
+          await ProductDao().saveWithVariants(shirt, isNew: true, variants: [medium]);
+        }
+        final cart = container.read(cartProvider);
+        isVariant ? cart.addItem(shirt, variant: medium) : cart.addItem(plain);
+        final id = isVariant ? shirt.id : plain.id;
+        final database = await DatabaseHelper().database;
+        await database.execute(
+            "UPDATE product SET name = 'Renamed', price_minor = 12000, cost_price_minor = 7000 "
+            'WHERE id = ?', [id]);
+        await database.execute("UPDATE product_variant SET size = 'L' WHERE id = 'm'");
+
+        // No wait: the change notification has not reached the cart.
+        await container.read(checkoutProvider)();
+
+        final sale = (await SaleDao().getByProfile(profile.id)).single;
+        final item = (await SaleItemDao().getBySale(sale.id)).single;
+        final price = isVariant ? 500 : 9999;
+        expect(item.productName, isVariant ? 'Renamed (L)' : 'Renamed');
+        expect(item.costPriceMinor, 7000);
+        expect(item.unitPriceMinor, price);
+        expect(sale.subtotalMinor, price);
+        expect(sale.totalMinor, price);
+      });
+    }
+
     test('sale detail lists the items, and hides cost from staff', () async {
       container.read(cartProvider).addItem(plain);
       await container.read(checkoutProvider)();

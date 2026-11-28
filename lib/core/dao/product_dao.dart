@@ -9,6 +9,9 @@ import '../models/stock_movement.dart';
 import 'product_variant_dao.dart';
 import 'stock_movement_dao.dart';
 
+/// A shop's products and variants by id.
+typedef ShopStock = ({Map<String, Product> products, Map<String, ProductVariant> variants});
+
 class ProductDao extends BaseDao<Product> {
   @override
   String get tableName => 'product';
@@ -74,14 +77,18 @@ class ProductDao extends BaseDao<Product> {
     return query(where: where, whereArgs: args, orderBy: 'name ASC');
   }
 
-  /// Stock on hand by id, for every product and variant of the shop.
-  Future<Map<String, int>> getStockQtys(String profileId) async {
-    final rows = await (await db).getAll(
-      'SELECT id, stock_qty FROM product WHERE profile_id = ? '
-      'UNION ALL SELECT id, stock_qty FROM product_variant WHERE profile_id = ?',
-      [profileId, profileId],
-    );
-    return {for (final r in rows) r['id'] as String: r['stock_qty'] as int};
+  /// Every product (archived ones too) and variant of the shop by id, read
+  /// together.
+  Future<ShopStock> getShopStock(String profileId) async {
+    return (await db).readTransaction((tx) async {
+      final products = await tx.getAll('SELECT * FROM product WHERE profile_id = ?', [profileId]);
+      final variants =
+          await tx.getAll('SELECT * FROM product_variant WHERE profile_id = ?', [profileId]);
+      return (
+        products: {for (final r in products) r['id'] as String: fromMap(r)},
+        variants: {for (final r in variants) r['id'] as String: ProductVariant.fromMap(r)},
+      );
+    });
   }
 
   Future<List<Product>> getLowStock(String profileId) async {

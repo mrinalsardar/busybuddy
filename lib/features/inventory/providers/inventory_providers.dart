@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 import 'package:flutter_riverpod/legacy.dart';
+import '../../../core/dao/product_dao.dart';
 import '../../../core/models/product.dart';
 import '../../../core/models/product_variant.dart';
 import '../../../core/providers/core_providers.dart';
@@ -47,7 +48,7 @@ void invalidateProductViews(void Function(ProviderOrFamily) invalidate) {
   invalidate(categoryListProvider);
   invalidate(productByIdProvider);
   invalidate(variantsProvider);
-  invalidate(stockQtyProvider);
+  invalidate(shopStockProvider);
   invalidate(lowStockCountProvider);
   invalidate(avgSellingPriceProvider);
 }
@@ -86,12 +87,12 @@ final variantsProvider =
 });
 
 // ── Stock on hand ──────────────────────────────────────
-/// Product or variant id -> current stock.
-final stockQtyProvider = FutureProvider<Map<String, int>>((ref) async {
+/// The shop's current products and variants, which open cart lines follow.
+final shopStockProvider = FutureProvider<ShopStock?>((ref) async {
   final profileId = ref.watch(activeProfileIdProvider);
-  if (profileId == null) return {};
+  if (profileId == null) return null;
   watchTables(ref, {'product', 'product_variant'});
-  return ref.read(productDaoProvider).getStockQtys(profileId);
+  return ref.read(productDaoProvider).getShopStock(profileId);
 });
 
 // ── Low-stock count ────────────────────────────────────
