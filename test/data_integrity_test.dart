@@ -428,7 +428,7 @@ void main() {
 
     test('sale records the price set at the counter, not the suggested price', () async {
       final cart = container.read(cartProvider)..addItem(plain)..addItem(plain);
-      cart.updatePrice(plain.id, 8500);
+      cart.updatePrice(plain.id, 8500, suggestedMinor: 9999);
       expect(cart.subtotalMinor, 17000);
 
       await container.read(checkoutProvider)();
@@ -439,10 +439,15 @@ void main() {
       expect((await ProductDao().getById(plain.id))!.priceMinor, 9999);
     });
 
-    for (final isVariant in [false, true]) {
+    for (final (isVariant, archived) in [
+      (false, false),
+      (true, false),
+      (false, true),
+      (true, true),
+    ]) {
       test(
           'a sync just before checkout records the current name and cost at the line price '
-          '(${isVariant ? 'variant' : 'plain'} line)', () async {
+          '(${archived ? 'archived ' : ''}${isVariant ? 'variant' : 'plain'} line)', () async {
         const shirt = Product(id: 'shirt', profileId: 'profile-1', name: 'Shirt', priceMinor: 500);
         const medium = ProductVariant(
             id: 'm', productId: 'shirt', profileId: 'profile-1', size: 'M', stockQty: 5);
@@ -454,8 +459,8 @@ void main() {
         final id = isVariant ? shirt.id : plain.id;
         final database = await DatabaseHelper().database;
         await database.execute(
-            "UPDATE product SET name = 'Renamed', price_minor = 12000, cost_price_minor = 7000 "
-            'WHERE id = ?', [id]);
+            "UPDATE product SET name = 'Renamed', price_minor = 12000, cost_price_minor = 7000, "
+            'archived = ? WHERE id = ?', [archived ? 1 : 0, id]);
         await database.execute("UPDATE product_variant SET size = 'L' WHERE id = 'm'");
 
         // No wait: the change notification has not reached the cart.
@@ -495,11 +500,11 @@ void main() {
       container.read(cartProvider)
         ..addItem(plain)
         ..addItem(plain)
-        ..updatePrice(plain.id, 9000);
+        ..updatePrice(plain.id, 9000, suggestedMinor: 9999);
       await container.read(checkoutProvider)();
       container.read(cartProvider)
         ..addItem(plain)
-        ..updatePrice(plain.id, 9901);
+        ..updatePrice(plain.id, 9901, suggestedMinor: 9999);
       await container.read(checkoutProvider)();
 
       final avg = await container.read(avgSellingPriceProvider.future);

@@ -330,7 +330,8 @@ class _CartPanel extends ConsumerWidget {
                                 if (ci.changedPriceMinor case final price?)
                                   _PriceNotice(
                                     text: 'Price is now ${money.format(price)}',
-                                    onTap: () => cart.updatePrice(ci.cartKey, price),
+                                    onTap: () => cart.updatePrice(ci.cartKey, price,
+                                        suggestedMinor: price),
                                   ),
                               ],
                             ),
@@ -490,19 +491,25 @@ class _PriceNotice extends StatelessWidget {
 /// a suggestion.
 Future<void> _editPrice(
     BuildContext context, CartNotifier cart, CartItem item, MoneyFormat money) async {
+  final suggestedMinor = item.product.priceMinor;
   final price = await showDialog<int>(
     context: context,
-    builder: (_) => _PriceDialog(item: item, money: money),
+    builder: (_) =>
+        _PriceDialog(item: item, suggestedMinor: suggestedMinor, money: money),
   );
-  if (price != null) cart.updatePrice(item.cartKey, price);
+  if (price != null) {
+    cart.updatePrice(item.cartKey, price, suggestedMinor: suggestedMinor);
+  }
 }
 
 /// Owns its text controller so it is disposed only after the dialog's exit
 /// animation, not while the field is still on screen.
 class _PriceDialog extends StatefulWidget {
   final CartItem item;
+  final int suggestedMinor;
   final MoneyFormat money;
-  const _PriceDialog({required this.item, required this.money});
+  const _PriceDialog(
+      {required this.item, required this.suggestedMinor, required this.money});
 
   @override
   State<_PriceDialog> createState() => _PriceDialogState();
@@ -538,7 +545,7 @@ class _PriceDialogState extends State<_PriceDialog> {
           keyboardType: TextInputType.numberWithOptions(decimal: money.decimals > 0),
           decoration: InputDecoration(
             labelText: 'Unit price',
-            helperText: 'Suggested ${money.format(widget.item.product.priceMinor)}',
+            helperText: 'Suggested ${money.format(widget.suggestedMinor)}',
           ),
           validator: (v) => money.parse(v ?? '') == null ? money.inputHint : null,
           onFieldSubmitted: (_) => _submit(),

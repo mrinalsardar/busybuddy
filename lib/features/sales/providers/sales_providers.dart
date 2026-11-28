@@ -130,15 +130,15 @@ class CartNotifier extends ChangeNotifier {
   }
 
   /// Takes the current products, variants and stock into the lines; a line no
-  /// longer stored has no stock. An archived or deleted product or variant
-  /// leaves the line's copy as it was. Quantities and line prices stay.
+  /// longer stored has no stock. A deleted product or variant leaves the line's
+  /// copy as it was. Quantities and line prices stay.
   void refresh(ShopStock stock) {
     for (final item in _items) {
       final product = stock.products[item.product.id];
       final variant = stock.variants[item.variant?.id];
       item.available =
           (item.variant == null ? product?.stockQty : variant?.stockQty) ?? 0;
-      if (product == null || product.archived) continue;
+      if (product == null) continue;
       if (item.variant != null) {
         if (variant == null) continue;
         item.variant = variant;
@@ -148,14 +148,15 @@ class CartNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sets the actual unit price of a line. Negative prices are ignored.
-  void updatePrice(String cartKey, int unitPriceMinor) {
+  /// Sets the actual unit price of a line. [suggestedMinor] is the product
+  /// price shown when it was chosen. Negative prices are ignored.
+  void updatePrice(String cartKey, int unitPriceMinor, {required int suggestedMinor}) {
     final idx = _items.indexWhere((i) => i.cartKey == cartKey);
     if (idx < 0 || unitPriceMinor < 0) return;
     final item = _items[idx];
     if (unitPriceMinor == item.unitPriceMinor) return;
     item.unitPriceMinor = unitPriceMinor;
-    item._knownPriceMinor = item.product.priceMinor;
+    item._knownPriceMinor = suggestedMinor;
     notifyListeners();
   }
 
