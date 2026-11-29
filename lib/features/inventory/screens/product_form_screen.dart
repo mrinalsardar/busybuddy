@@ -524,6 +524,13 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                   ),
                 ],
               ),
+              if (_draft?.hasWaitingSales ?? false) ...[
+                const SizedBox(height: 8),
+                Text(
+                    'Quantities shown are the stock before the waiting sales. '
+                    'Those sales are subtracted after sending.',
+                    style: TextStyle(fontSize: 13, color: context.colors.warning)),
+              ],
 
               // Expiry date (grocery only)
               if (_showExpiry) ...[

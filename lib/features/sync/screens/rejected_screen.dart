@@ -46,9 +46,45 @@ class _RejectedScreenState extends ConsumerState<RejectedScreen> {
         content: Text(message), backgroundColor: error == null ? null : context.colors.error));
   }
 
-  Future<void> _sendAgain(RejectedCard card) => _run(
-      () async => sendRejectedAgain(await DatabaseHelper().database, card.id),
-      done: 'Waiting to upload');
+  /// Asks first when an edit or a removal would go: it may be older than what
+  /// is saved online by now.
+  Future<void> _sendAgain(RejectedCard card, List<UnsentChange> all) async {
+    final sent = sendableChanges(card.changes, all);
+    if (sent.any((c) => c.ops.any((o) => o.op == 'PATCH' || o.op == 'DELETE'))) {
+      final showCost = ref.read(isOwnerProvider);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Send again?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('These will be sent. They may replace newer changes already saved online.',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                for (final description in [
+                  for (final c in sent) describeChange(c, all, money: _money, showCost: showCost),
+                ]) ...[
+                  const SizedBox(height: 12),
+                  Text('• ${description.title}'),
+                  for (final line in description.details) Text(line),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Send again')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    await _run(
+        () async => sendRejectedAgain(await DatabaseHelper().database, card.id, {for (final c in sent) c.id}),
+        done: 'Waiting to upload');
+  }
 
   Future<void> _delete(RejectedCard card, List<RejectedCard> cards, List<UnsentChange> all) async {
     final doomed = deletedWith(card, cards);
@@ -159,7 +195,7 @@ class _RejectedScreenState extends ConsumerState<RejectedScreen> {
                 child: Text('Delete', style: TextStyle(color: context.colors.error)),
               ),
               TextButton(
-                onPressed: _busy ? null : () => _sendAgain(card),
+                onPressed: _busy ? null : () => _sendAgain(card, all),
                 child: const Text('Send again'),
               ),
               if (card.canFix)

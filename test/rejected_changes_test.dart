@@ -63,7 +63,8 @@ void main() {
   Future<void> upload() async => connector.uploadData(await database());
   Future<List<RejectedCard>> cards() async => (await database()).readTransaction(loadRejectedCards);
   Future<bool> queueEmpty() async => await (await database()).getNextCrudTransaction() == null;
-  Future<void> sendAgain(RejectedCard card) async => sendRejectedAgain(await database(), card.id);
+  Future<void> sendAgain(RejectedCard card) async =>
+      sendRejectedAgain(await database(), card.id, {for (final c in card.changes) c.id});
   Future<ProductDraft> draft(String id) async =>
       (await database()).readTransaction((tx) => loadProductDraft(tx, id));
 
@@ -225,18 +226,40 @@ void main() {
       expect(await cards(), isEmpty);
     });
 
-    test('deleting one of two rejected products also removes the sale of both', () async {
-      const other = Product(id: 'other', profileId: 'profile-1', name: 'Other', priceMinor: 100);
-      refused = {big.id, other.id};
-      await ProductDao().insert(other);
-      await sellAll('both', [big, other]..removeAt(1));
+    for (final deleted in [0, 1]) {
+      test('deleting rejected product ${deleted + 1} of two also removes the sale of both', () async {
+        const other = Product(id: 'other', profileId: 'profile-1', name: 'Other', priceMinor: 100, stockQty: 5);
+        refused = {big.id, other.id};
+        await ProductDao().insert(other);
+        await sellAll('both', [big, other]);
+        await upload();
+        final list = await cards();
+        // The sale of both is listed under the first card only.
+        expect(list.map((c) => c.changes.any((x) => x.main.rowId == 'both')), [true, false]);
+        final kept = list[1 - deleted];
+        final keptIds = [
+          for (final c in kept.changes)
+            if (c.main.rowId != 'both') c.id
+        ];
+        final doomed = deletedWith(list[deleted], list);
+
+        await deleteRejected(await database(), list[deleted].id, {for (final c in doomed) c.id});
+
+        final left = (await cards()).single;
+        expect(left.root.main.rowId, kept.root.main.rowId);
+        expect(left.changes.map((c) => c.id), keptIds);
+      });
+    }
+
+    test('send again sends nothing the user has not seen', () async {
       await upload();
-      final list = await cards();
-      final doomed = deletedWith(list.first, list);
+      final card = (await cards()).single;
 
-      await deleteRejected(await database(), list.first.id, {for (final c in doomed) c.id});
+      await expectLater(sendRejectedAgain(await database(), card.id, {card.id}),
+          throwsA(isA<RejectedChangeGoneException>()));
 
-      expect((await cards()).map((c) => c.root.main.rowId), [other.id]);
+      expect(await queueEmpty(), isTrue);
+      expect((await cards()).single.changes, hasLength(5));
     });
 
     test('rejected changes alone count before the device is cleared', () async {

@@ -57,13 +57,14 @@ ChangeDescription describeChange(
     // As the user last left it, with its stock.
     final draft = productDraft(o.rowId, all);
     final p = draft.product;
+    final beforeSales = draft.hasWaitingSales ? ' before waiting sales' : '';
     return ChangeDescription('New product: ${p.name}', [
-      'Price ${money.format(p.priceMinor)} · Stock ${p.stockQty}',
+      'Price ${money.format(p.priceMinor)} · Stock ${p.stockQty}$beforeSales',
       if (showCost && p.costPriceMinor > 0) 'Cost ${money.format(p.costPriceMinor)}',
       if (p.sku != null) 'SKU ${p.sku}',
       if (p.barcode != null) 'Barcode ${p.barcode}',
       'Low stock alert ${p.lowStockThreshold}',
-      for (final v in draft.variants) 'Variant ${v.displayName}: stock ${v.stockQty}',
+      for (final v in draft.variants) 'Variant ${v.displayName}: stock ${v.stockQty}$beforeSales',
     ]);
   }
 

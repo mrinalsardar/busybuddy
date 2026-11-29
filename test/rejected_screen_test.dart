@@ -24,8 +24,8 @@ Future<void> _settle(WidgetTester tester, {int turns = 15}) async {
 }
 
 /// What SupabaseConnector records when the server refuses the new product
-/// "Big" and sets aside its opening stock and a sale of it.
-Future<void> _recordRejectedProduct() async {
+/// "Big" and sets aside its opening stock and, [withSale], a sale of it.
+Future<void> _recordRejectedProduct({bool withSale = true}) async {
   final db = await DatabaseHelper().database;
   Future<void> record(int order, String table, String rowId, String data,
           {String? code, String? message, bool waiting = false}) =>
@@ -39,12 +39,22 @@ Future<void> _recordRejectedProduct() async {
   await record(2, 'stock_movement', 'm1',
       '{"profile_id":"shop-1","product_id":"big","delta":10,"reason":"initial"}',
       waiting: true);
+  if (!withSale) return;
   await record(3, 'sale', 's1',
       '{"profile_id":"shop-1","total_minor":1000,"payment_method":"cash","created_at":"2026-11-01T09:30:00.000Z"}',
       waiting: true);
   await record(4, 'sale_item', 'i1',
       '{"sale_id":"s1","profile_id":"shop-1","product_id":"big","product_name":"Big","qty":2,"unit_price_minor":500}',
       waiting: true);
+}
+
+/// A refused edit of a product's price and cost.
+Future<void> _recordRejectedEdit() async {
+  final db = await DatabaseHelper().database;
+  await db.execute(
+      'INSERT INTO upload_error (id, table_name, op, row_id, data, code, label, created_at, crud_id, waiting) '
+      "VALUES ('e1', 'product', 'PATCH', 'laces', ?, '42501', 'Laces', '2026-11-01T09:30:00.000Z', 1, 0)",
+      ['{"price_minor":700,"cost_price_minor":321}']);
 }
 
 void main() {
@@ -105,7 +115,7 @@ void main() {
     expect(find.text('New product: Big'), findsOneWidget);
     expect(find.textContaining('A value is not allowed'), findsOneWidget);
     expect(find.textContaining('22003'), findsOneWidget);
-    expect(find.textContaining('Stock 10'), findsOneWidget);
+    expect(find.textContaining('Stock 10 before waiting sales'), findsOneWidget);
     // Recorded after the row had left the device, so without a name of its own.
     expect(find.text('Big · opening stock'), findsOneWidget);
     expect(find.textContaining('Cost INR 3.21'), findsOneWidget);
@@ -158,6 +168,52 @@ void main() {
     expect(queued!.crud.map((c) => c.table), ['product', 'stock_movement', 'sale', 'sale_item']);
   });
 
+  screenTest('with no waiting sales, nothing mentions them', (tester) async {
+    await tester.runAsync(() => _recordRejectedProduct(withSale: false));
+    await pumpApp(tester);
+    await tap(tester, find.text('Review'));
+
+    expect(find.textContaining('Stock 10'), findsOneWidget);
+    expect(find.textContaining('waiting sales'), findsNothing);
+
+    await tap(tester, find.text('Fix and send'));
+
+    expect(find.text('Fix Product'), findsOneWidget);
+    expect(find.textContaining('waiting sales'), findsNothing);
+  });
+
+  for (final role in ['owner', 'staff']) {
+    screenTest('send again of an edit asks the $role first and cancel changes nothing', (tester) async {
+      await tester.runAsync(_recordRejectedEdit);
+      await pumpApp(tester, role: role);
+      await tap(tester, find.text('Review'));
+      Future<List<String>> queued() async => (await tester.runAsync(() async {
+            final db = await DatabaseHelper().database;
+            return [for (final r in await db.getAll('SELECT data FROM ps_crud')) r['data'] as String];
+          }))!;
+
+      await tap(tester, find.text('Send again'));
+      final dialog = find.byType(AlertDialog);
+      Finder inDialog(String text) => find.descendant(of: dialog, matching: find.textContaining(text));
+      expect(inDialog('may replace newer changes'), findsOneWidget);
+      expect(inDialog('Change to product: Laces'), findsOneWidget);
+      expect(inDialog('Price: INR 7.00'), findsOneWidget);
+      expect(inDialog('3.21'), role == 'owner' ? findsOneWidget : findsNothing);
+
+      await tap(tester, inDialog('Cancel'));
+      expect(dialog, findsNothing);
+      expect(find.text('Change to product: Laces'), findsOneWidget);
+      expect(await queued(), isEmpty);
+
+      await tap(tester, find.text('Send again'));
+      await tap(tester, find.descendant(of: dialog, matching: find.text('Send again')));
+      await _settle(tester, turns: 60);
+
+      expect(find.text('Change to product: Laces'), findsNothing);
+      expect((await queued()).single, contains('PATCH'));
+    });
+  }
+
   screenTest('fix and send opens the form with the refused values and saves the same product', (tester) async {
     await tester.runAsync(_recordRejectedProduct);
     await pumpApp(tester);
@@ -174,6 +230,7 @@ void main() {
     expect(text('Suggested Price'), '5.00');
     expect(text('Cost Price'), '3.21');
     expect(text('Quantity'), '10');
+    expect(find.textContaining('stock before the waiting sales'), findsOneWidget);
     expect(text('Low Stock Alert'), '3000000000');
     // The refused value is marked before the user does anything.
     expect(find.text('At most 2147483647'), findsOneWidget);

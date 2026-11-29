@@ -248,10 +248,9 @@ Future<void> forgetChanges(SqliteWriteContext tx, Iterable<UnsentChange> changes
   }
 }
 
-/// Puts [changes] back in the upload queue, parents before the changes that
-/// need them, otherwise oldest first. One that also needs an unsaved change
-/// outside [changes] stays in the list. [all] is every unsaved change.
-Future<void> requeueChanges(SqliteWriteContext tx, List<UnsentChange> changes, List<UnsentChange> all) async {
+/// The [changes] that sending them would queue: one that also needs an unsaved
+/// change outside them stays in the list. [all] is every unsaved change.
+List<UnsentChange> sendableChanges(List<UnsentChange> changes, List<UnsentChange> all) {
   final send = [...changes];
   final outside = {for (final c in all) if (!changes.contains(c)) c};
   // Whatever is held back holds back the changes that need it.
@@ -262,7 +261,13 @@ Future<void> requeueChanges(SqliteWriteContext tx, List<UnsentChange> changes, L
     outside.addAll(blocked);
     held = blocked.isNotEmpty;
   }
+  return send;
+}
 
+/// Puts the [sendableChanges] of [changes] back in the upload queue, parents
+/// before the changes that need them, otherwise oldest first.
+Future<void> requeueChanges(SqliteWriteContext tx, List<UnsentChange> changes, List<UnsentChange> all) async {
+  final send = sendableChanges(changes, all);
   final ordered = <UnsentChange>[];
   while (send.isNotEmpty) {
     final next = send.firstWhere((c) => !send.any(c.dependsOn), orElse: () => send.first);
@@ -293,10 +298,16 @@ Future<void> _requeuePicture(SqliteWriteContext tx, String path) async {
 }
 
 /// Sends the card [cardId] again, unchanged. If the server refuses it again,
-/// it comes back to the list.
-Future<void> sendRejectedAgain(PowerSyncDatabase db, String cardId) => db.writeTransaction((tx) async {
+/// it comes back to the list. [shown] holds the ids of the changes the user saw
+/// as going; if more would be sent now, nothing is and
+/// [RejectedChangeGoneException] is thrown.
+Future<void> sendRejectedAgain(PowerSyncDatabase db, String cardId, Set<String> shown) =>
+    db.writeTransaction((tx) async {
       final all = await loadUnsentChanges(tx);
       final card = _cardById(all, cardId);
+      if (sendableChanges(card.changes, all).any((c) => !shown.contains(c.id))) {
+        throw const RejectedChangeGoneException();
+      }
       await requireNotQueued(tx, card.changes);
       await requeueChanges(tx, card.changes, all);
     });
@@ -336,6 +347,8 @@ class ProductDraft {
 
   /// [replaced] and everything else that needs the product, such as its sales.
   final List<UnsentChange> family;
+
+  bool get hasWaitingSales => family.any((c) => c.isNewSale);
 }
 
 Future<ProductDraft> loadProductDraft(SqliteReadContext ctx, String productId) async =>
