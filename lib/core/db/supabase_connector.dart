@@ -263,14 +263,15 @@ class SupabaseConnector extends PowerSyncBackendConnector {
   static const _namedTables = {'business_profile', 'product', 'customer', 'supplier'};
 
   /// The name to show for [op]'s row: its own, a stock change's product's, or
-  /// a variant's (see [_variantLabel]).
+  /// a variant's (see [_variantLabel]). A change sent again carries its earlier
+  /// label as metadata, for when the rows no longer tell.
   Future<String?> _label(SqliteWriteContext tx, CrudEntry op) async {
     if (op.table == 'product_variant') return _variantLabel(tx, op);
     final productId = op.opData?['product_id'];
     final (table, id) = op.table == 'stock_movement' && productId != null
         ? ('product', productId as String)
         : (op.table, op.id);
-    return _namedTables.contains(table) ? _name(tx, table, id) : null;
+    return (_namedTables.contains(table) ? await _name(tx, table, id) : null) ?? op.metadata;
   }
 
   Future<String?> _name(SqliteWriteContext tx, String table, String id) async =>
@@ -280,9 +281,8 @@ class SupabaseConnector extends PowerSyncBackendConnector {
   /// known. A removed variant has left its table, so the queued change tells
   /// what it was.
   Future<String?> _variantLabel(SqliteWriteContext tx, CrudEntry op) async {
-    final Map<String, dynamic> variant =
-        await tx.getOptional('SELECT product_id, size, color FROM product_variant WHERE id = ?', [op.id]) ??
-            {...?op.previousValues, ...?op.opData};
+    final row = await tx.getOptional('SELECT product_id, size, color FROM product_variant WHERE id = ?', [op.id]);
+    final Map<String, dynamic> variant = row ?? {...?op.previousValues, ...?op.opData};
     final productId = variant['product_id'] as String?;
     final product = productId == null ? null : await _name(tx, 'product', productId);
     final sizeAndColor = ProductVariant(
@@ -293,7 +293,9 @@ class SupabaseConnector extends PowerSyncBackendConnector {
       color: variant['color'] as String?,
     ).displayName;
     final parts = [?product, if (sizeAndColor.isNotEmpty) sizeAndColor];
-    return parts.isEmpty ? null : parts.join(', ');
+    final label = parts.isEmpty ? null : parts.join(', ');
+    final full = product != null && (row != null || op.previousValues != null || op.op == UpdateType.put);
+    return full ? label : op.metadata ?? label;
   }
 
   Future<void> _record(SqliteWriteContext tx, List<CrudEntry> ops,

@@ -1,6 +1,7 @@
 import 'package:busybuddy/core/dao/daos.dart';
 import 'package:busybuddy/core/db/database_helper.dart';
 import 'package:busybuddy/core/db/rejected_changes.dart';
+import 'package:busybuddy/core/db/supabase_connector.dart';
 import 'package:busybuddy/core/models/models.dart';
 import 'package:busybuddy/core/providers/core_providers.dart';
 import 'package:busybuddy/core/router/app_router.dart';
@@ -11,6 +12,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'auth_test.dart' show FakeAuth, FakeProfileDao;
+import 'supabase_connector_test.dart' show FakeSupabase, signIn;
 import 'test_db.dart';
 
 const _shop = BusinessProfile(id: 'shop-1', name: 'Shop', type: BusinessType.general);
@@ -232,6 +234,64 @@ void main() {
       await tap(tester, inDialog('Cancel'));
     });
   }
+
+  screenTest('names stay on the card and in both confirmations after a second refusal', (tester) async {
+    // A refused new variant with its waiting removal, and a refused product
+    // edit. No rows are left to name them from.
+    await tester.runAsync(() async {
+      final db = await DatabaseHelper().database;
+      for (final (order, table, op, rowId, data, label, waiting) in [
+        (1, 'product_variant', 'PUT', 'v42', '{"product_id":"shoe","size":"42"}', 'Shoe, 42', 0),
+        (2, 'product_variant', 'DELETE', 'v42', null, 'Shoe, 42', 1),
+        (3, 'product', 'PATCH', 'laces', '{"price_minor":700,"cost_price_minor":321}', 'Laces', 0),
+      ]) {
+        await db.execute(
+            'INSERT INTO upload_error (id, table_name, op, row_id, data, label, code, crud_id, waiting) '
+            "VALUES (?, ?, ?, ?, ?, ?, '42501', ?, ?)",
+            ['e$order', table, op, rowId, data, label, order, waiting]);
+      }
+    });
+    await pumpApp(tester, role: 'staff');
+    await tap(tester, find.text('Review'));
+    Finder button(String card, String text) => find.descendant(
+        of: find.ancestor(of: find.text(card), matching: find.byWidgetPredicate((w) => w.key is ValueKey<String>)),
+        matching: find.text(text));
+    Finder inDialog(String text) => find.descendant(of: find.byType(AlertDialog), matching: find.textContaining(text));
+    const cardTitles = {
+      'New variant: Shoe, 42': ['New variant: Shoe, 42', 'Removal of variant: Shoe, 42'],
+      'Change to product: Laces': ['Change to product: Laces'],
+    };
+
+    for (final card in cardTitles.keys) {
+      await tap(tester, button(card, 'Send again'));
+      if (find.byType(AlertDialog).evaluate().isNotEmpty) {
+        await tap(tester, find.descendant(of: find.byType(AlertDialog), matching: find.text('Send again')));
+      }
+      await _settle(tester, turns: 60);
+    }
+    expect(find.text('Nothing here. Every refused change has been dealt with.'), findsOneWidget);
+    await tester.runAsync(() async {
+      final server = FakeSupabase()..reply = (_) => (code: '42501', status: 403);
+      await signIn(server.client);
+      await SupabaseConnector(server.client, powerSyncUrl: 'http://powersync.test')
+          .uploadData(await DatabaseHelper().database);
+    });
+    await _settle(tester);
+
+    for (final MapEntry(key: card, value: titles) in cardTitles.entries) {
+      for (final title in titles) {
+        expect(find.text(title), findsOneWidget, reason: 'card: $title');
+      }
+      for (final action in ['Send again', 'Delete']) {
+        await tap(tester, button(card, action));
+        for (final title in titles) {
+          expect(inDialog(title), findsOneWidget, reason: '$action: $title');
+        }
+        expect(inDialog('3.21'), findsNothing);
+        await tap(tester, inDialog('Cancel'));
+      }
+    }
+  });
 
   screenTest('fix and send opens the form with the refused values and saves the same product', (tester) async {
     await tester.runAsync(_recordRejectedProduct);

@@ -281,8 +281,10 @@ Future<void> requeueChanges(SqliteWriteContext tx, List<UnsentChange> changes, L
       continue;
     }
     for (final o in c.ops) {
-      await tx.execute('INSERT INTO powersync_crud (op, id, type, data) VALUES (?, ?, ?, ?)',
-          [o.op, o.rowId, o.table, o.data == null ? null : jsonEncode(o.data)]);
+      // The label goes along: the rows that named the change may be gone if it
+      // is recorded again.
+      await tx.execute('INSERT INTO powersync_crud (op, id, type, data, metadata) VALUES (?, ?, ?, ?, ?)',
+          [o.op, o.rowId, o.table, o.data == null ? null : jsonEncode(o.data), o.label]);
     }
   }
 }

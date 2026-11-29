@@ -479,6 +479,82 @@ void main() {
       ]);
     });
 
+    group('after a second refusal', () {
+      Future<List<String>> titles() async {
+        final all = await (await database()).readTransaction(loadUnsentChanges);
+        return [
+          for (final c in all)
+            if (c.main.table != 'stock_movement')
+              describeChange(c, all, money: MoneyFormat.fallback, showCost: false).title
+        ];
+      }
+
+      /// As after a sync: [tables] lose their rows and nothing new is queued.
+      Future<void> removeRows(List<String> tables) async {
+        final db = await database();
+        for (final table in tables) {
+          await db.execute('DELETE FROM $table');
+        }
+        await db.execute('DELETE FROM ps_crud');
+      }
+
+      Future<void> refusedAgain() async {
+        for (final card in await cards()) {
+          await sendAgain(card);
+        }
+        expect(await cards(), isEmpty);
+        await upload();
+      }
+
+      test('removals of variants the server never had keep their names', () async {
+        await ProductDao().saveWithVariants(shoe, isNew: true, variants: const []);
+        await upload();
+        server.reply = (s) => s.path == 'product_variant' ? (code: '42501', status: 403) : null;
+        await ProductDao().saveWithVariants(shoe, isNew: false, variants: [red, plain]);
+        await ProductDao().saveWithVariants(shoe, isNew: false, variants: const []);
+        await upload();
+        final before = await titles();
+        expect(before, containsAll(['Removal of variant: Shoe, 42 / Red', 'Removal of variant: Shoe, 43']));
+
+        await refusedAgain();
+
+        expect(await titles(), unorderedEquals(before));
+      });
+
+      test('variants of a refused product keep their names once their rows are gone', () async {
+        refused = {shoe.id};
+        await ProductDao().saveWithVariants(shoe, isNew: true, variants: [red]);
+        await upload();
+        await ProductDao().saveWithVariants(shoe, isNew: false, variants: [red.copyWith(color: 'Blue')]);
+        await upload();
+        await removeRows(['product', 'product_variant']);
+        final before = await titles();
+        expect(before, [
+          'New product: Shoe',
+          'New variant: Shoe, 42 / Red',
+          'Change to product: Shoe',
+          'Change to variant: Shoe, 42 / Blue',
+        ]);
+
+        // The first round trip and a later one.
+        for (var i = 0; i < 2; i++) {
+          await refusedAgain();
+          expect(await titles(), before);
+        }
+      });
+
+      test('a product edit without its name keeps it once the row is gone', () async {
+        server.reply = (s) => s.method == 'PATCH' ? (code: '42501', status: 403) : null;
+        await ProductDao().update(good.copyWith(priceMinor: 200), good.id);
+        await upload();
+        await removeRows(['product']);
+
+        await refusedAgain();
+
+        expect(await titles(), ['Change to product: Laces']);
+      });
+    });
+
     test('a variant nothing is known about is just a variant', () async {
       final db = await database();
       await db.execute('INSERT INTO powersync_crud (op, id, type) VALUES (?, ?, ?)',
