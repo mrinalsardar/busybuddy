@@ -124,32 +124,33 @@ class SupabaseConnector extends PowerSyncBackendConnector {
       await _ownerToken(ownerId) ?? (throw StateError("Uploads wait for the queue owner's session"));
 
   /// Moves the queued image files, one drain at a time, and keeps one timer
-  /// armed while a file is left to retry.
+  /// armed while a file is left to retry, also after a drain that threw. They
+  /// are the recorded [LocalOwner]'s, or else [ownerId]'s.
   Future<void> _drainImages(PowerSyncDatabase database, String ownerId) async {
     final images = this.images;
     if (images == null) return;
     final run = _imageDrain.then((_) async {
-      Future<String?> token() => _ownerToken(ownerId);
+      final owner = (await LocalOwner.read(database))?.userId ?? ownerId;
+      Future<String?> token() => _ownerToken(owner);
       final uploads = await images.uploadPending(database, token);
       final deletions = await images.deletePending(database, token);
       return uploads || deletions;
     });
     _imageDrain = run.then((_) {}, onError: (_) {});
-    final left = await run;
-    _imageRetry?.cancel();
-    _imageRetry = left ? Timer(imageRetryDelay, () => _retryImages(database)) : null;
+    var left = true;
+    try {
+      left = await run;
+    } finally {
+      _imageRetry?.cancel();
+      _imageRetry = left ? Timer(imageRetryDelay, () => _retryImages(database, ownerId)) : null;
+    }
   }
 
-  Future<void> _retryImages(PowerSyncDatabase database) async {
-    _imageRetry = null;
+  Future<void> _retryImages(PowerSyncDatabase database, String ownerId) async {
     try {
-      final user = client.auth.currentUser;
-      if (client.auth.currentSession == null || user == null) return;
-      final owner = await LocalOwner.read(database);
-      if (owner != null && owner.userId != user.id) return;
-      await _drainImages(database, owner?.userId ?? user.id);
+      await _drainImages(database, ownerId);
     } catch (e) {
-      debugPrint('Product image retry stopped: $e');
+      debugPrint('Product image retry failed: $e');
     }
   }
 

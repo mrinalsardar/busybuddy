@@ -558,6 +558,29 @@ void main() {
       expect(posts().length, greaterThanOrEqualTo(2));
     });
 
+    for (final (away, leave) in <(String, Future<void> Function())>[
+      ('signed out', () => backend.client.auth.signOut()),
+      ('under another account', () => signIn(backend.client, userId: 'user-2')),
+    ]) {
+      test('a retry that fires while $away still uploads once the owner is back', () async {
+        final db = await DatabaseHelper().database;
+        backend.reply = (r) => r.isStorage ? 503 : null;
+        await connector.uploadData(db);
+        expect(await db.getNextCrudTransaction(), isNull);
+        await leave();
+        backend.reply = (_) => null;
+        final before = posts().length;
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        expect(posts().length, before);
+
+        await signIn(backend.client);
+        await waitFor(() async => (await queue()).isEmpty);
+
+        expect(await queue(), isEmpty);
+        expect(posts().length, before + 1);
+      });
+    }
+
     test('stops retrying when the queue is empty', () async {
       final db = await DatabaseHelper().database;
       backend.reply = (r) => r.isStorage ? 503 : null;
