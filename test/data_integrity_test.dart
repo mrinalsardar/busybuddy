@@ -333,6 +333,13 @@ void main() {
       expect(await ProductDao().getById('neg-price'), isNull);
     });
 
+    test('a low stock threshold beyond the server\'s 32-bit column is rejected', () async {
+      await expectLater(ProductDao().insert(plain.copyWith(id: 'big-low', lowStockThreshold: 3000000000)),
+          throwsA(isA<DataValidationException>()));
+      expect(await ProductDao().getById('big-low'), isNull);
+      await ProductDao().insert(plain.copyWith(id: 'max-low', lowStockThreshold: 2147483647));
+    });
+
     test('a sale line needs a quantity of at least 1', () async {
       await expectLater(sell(plain, qty: 0), throwsA(isA<DataValidationException>()));
       expect(await SaleDao().getByProfile(profile.id), isEmpty);

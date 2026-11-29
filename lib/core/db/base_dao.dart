@@ -118,6 +118,11 @@ Future<int> deleteRow(SqliteWriteContext tx, String table, String id) async {
   return 1;
 }
 
+/// The largest value of the server's 32-bit `integer` columns. The server
+/// rejects a larger one for good. Stock quantities are `bigint` there, but the
+/// app holds them to the same limit, so a variant total cannot overflow.
+const maxCount = 0x7fffffff;
+
 /// Throws [DataValidationException] with [message] unless [ok].
 void check(bool ok, String message) {
   if (!ok) throw DataValidationException(message);

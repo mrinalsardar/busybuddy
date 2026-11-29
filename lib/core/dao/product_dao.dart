@@ -27,6 +27,7 @@ class ProductDao extends BaseDao<Product> {
     check(item.priceMinor >= 0, 'Price cannot be negative');
     check(item.costPriceMinor >= 0, 'Cost price cannot be negative');
     check(item.lowStockThreshold >= 0, 'Low stock threshold cannot be negative');
+    check(item.lowStockThreshold <= maxCount, 'Low stock threshold cannot be above $maxCount');
   }
 
   /// Inserts a new product; its stockQty becomes an `initial` stock movement.

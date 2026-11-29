@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
+import '../../../core/db/base_dao.dart' show maxCount;
 import '../../../core/db/data_exceptions.dart';
 import '../../../core/images/image_processor.dart';
 import '../../../core/images/image_providers.dart';
@@ -661,9 +662,14 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   }
 
   static String? _countValidator(String? v) {
-    final n = int.tryParse(v?.trim() ?? '');
-    return (n == null || n < 0) ? 'Whole number, 0 or more' : null;
+    final s = v?.trim() ?? '';
+    if (!_digits.hasMatch(s)) return 'Whole number, 0 or more';
+    // Null: too many digits even for an int.
+    final n = int.tryParse(s);
+    return n == null || n > maxCount ? 'At most $maxCount' : null;
   }
+
+  static final _digits = RegExp(r'^\d+$');
 
   /// Like [_countValidator], but keeps an existing negative stock (left by an
   /// allowed oversell) valid, so the product can be edited without fixing it.
