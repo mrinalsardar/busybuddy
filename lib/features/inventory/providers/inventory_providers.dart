@@ -87,7 +87,7 @@ final variantsProvider =
 });
 
 // ── Stock on hand ──────────────────────────────────────
-/// The shop's current products and variants, which open cart lines follow.
+/// The shop's current products and variants, which open cart lines and POS tiles follow.
 final shopStockProvider = FutureProvider<ShopStock?>((ref) async {
   final profileId = ref.watch(activeProfileIdProvider);
   if (profileId == null) return null;
