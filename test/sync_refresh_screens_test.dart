@@ -506,6 +506,135 @@ void main() {
     expect(find.text(priceNotice(900)), findsOneWidget);
   });
 
+  Future<void> local(WidgetTester tester, Future<void> Function() write) async {
+    final container = ProviderScope.containerOf(tester.element(find.byType(PosScreen)));
+    await tester.runAsync(write);
+    invalidateProductViews(container.invalidate);
+    await _settle(tester);
+  }
+
+  Future<void> tapCharge(WidgetTester tester) async {
+    tester.state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger)).removeCurrentSnackBar();
+    await tester.pump();
+    await tester.tap(find.text('Charge'));
+    await _settle(tester);
+    // A recorded sale takes more database work than a refused one.
+    await _settle(tester);
+  }
+
+  Future<CartNotifier> addShoe(WidgetTester tester,
+      {required bool isVariant, required bool oversell}) async {
+    final shop = _shop.copyWith(allowOversell: oversell);
+    await tester.runAsync(() => BusinessProfileDao().insert(shop));
+    await addProduct(tester, 'p1', 'Shoe', stock: isVariant ? 0 : 10);
+    if (isVariant) await addVariants(tester, [('v1', '40')]);
+    await _pump(tester, const PosScreen(), shop: shop);
+    await tester.tap(find.text('Shoe'));
+    await _settle(tester);
+    if (isVariant) {
+      await tester.tap(find.text('40'));
+      await _settle(tester);
+    }
+    return ProviderScope.containerOf(tester.element(find.byType(PosScreen))).read(cartProvider);
+  }
+
+  for (final (isVariant, oversell) in [(false, false), (false, true), (true, false), (true, true)]) {
+    final kind = '${isVariant ? 'variant' : 'plain'} line, oversell ${oversell ? 'on' : 'off'}';
+
+    for (final bySync in [true, false]) {
+      _screenTest(
+          'a line is marked while its product is archived ${bySync ? 'by sync' : 'locally'} '
+          '($kind)', (tester) async {
+        final cart = await addShoe(tester, isVariant: isVariant, oversell: oversell);
+        cart.updateQty(cart.items.single.cartKey, 2);
+        await tester.pump();
+        expect(find.text('No longer available'), findsNothing);
+
+        bySync
+            ? await _synced(
+                tester, "UPDATE product SET archived = 1, price_minor = 500 WHERE id = 'p1'")
+            : await local(tester, () => ProductDao().archive('p1'));
+
+        expect(find.text('No longer available'), findsOneWidget);
+        expect(cart.items.single.qty, 2);
+        expect(cart.items.single.unitPriceMinor, 500);
+        expect(cart.totalMinor, 1000);
+        await tester.tap(find.byIcon(Icons.add));
+        await tester.pump();
+        expect(cart.items.single.qty, 2);
+        expect(find.textContaining('in stock'), findsNothing);
+
+        await tapCharge(tester);
+        expect(find.textContaining('Shoe${isVariant ? ' (40)' : ''} is no longer available'),
+            findsOneWidget);
+        expect(cart.items.single.qty, 2);
+        expect(await _db(tester, () => SaleDao().getByProfile('shop-1')), isEmpty);
+
+        // Restored: the same line sells again.
+        bySync
+            ? await _synced(tester, "UPDATE product SET archived = 0 WHERE id = 'p1'")
+            : await local(tester, () async {
+                final stored = (await ProductDao().getById('p1'))!;
+                await ProductDao().update(stored.copyWith(archived: false), 'p1');
+              });
+        expect(find.text('No longer available'), findsNothing);
+        await tapCharge(tester);
+        expect(cart.items, isEmpty);
+        expect(await _db(tester, () => SaleDao().getByProfile('shop-1')), hasLength(1));
+      });
+
+      for (final deletesVariant in [false, if (isVariant) true]) {
+        _screenTest(
+            'a line is marked and stays removable when its '
+            '${deletesVariant ? 'variant' : 'product'} is deleted '
+            '${bySync ? 'by sync' : 'locally'} ($kind)', (tester) async {
+          final cart = await addShoe(tester, isVariant: isVariant, oversell: oversell);
+
+          if (bySync) {
+            await _synced(
+                tester,
+                deletesVariant
+                    ? "DELETE FROM product_variant WHERE id = 'v1'"
+                    : "DELETE FROM product WHERE id = 'p1'");
+          } else {
+            await local(
+                tester,
+                () => deletesVariant
+                    ? ProductVariantDao().delete('v1')
+                    : ProductDao().delete('p1'));
+          }
+
+          expect(find.text('No longer available'), findsOneWidget);
+          expect(cart.totalMinor, 500);
+          await tapCharge(tester);
+          expect(find.textContaining('is no longer available'), findsOneWidget);
+          expect(find.textContaining('Not enough stock'), findsNothing);
+          expect(cart.items, hasLength(1));
+
+          await tester.tap(find.byIcon(Icons.remove));
+          await tester.pump();
+          expect(cart.items, isEmpty);
+        });
+      }
+    }
+  }
+
+  _screenTest('a product archived while its variant picker is open is not added', (tester) async {
+    await addProduct(tester, 'p1', 'Shoe', stock: 0);
+    await addVariants(tester, [('v1', '40')]);
+    await _pump(tester, const PosScreen());
+    final cart = ProviderScope.containerOf(tester.element(find.byType(PosScreen))).read(cartProvider);
+    await tester.tap(find.text('Shoe'));
+    await _settle(tester);
+
+    await _synced(tester, "UPDATE product SET archived = 1 WHERE id = 'p1'");
+    await tester.tap(find.text('40'));
+    await _settle(tester);
+
+    expect(cart.items, isEmpty);
+    expect(find.text('Shoe is no longer available'), findsOneWidget);
+  });
+
   _screenTest('a product edit saved in the app reaches the open cart line', (tester) async {
     await addProduct(tester, 'p1', 'Shoe');
     await _pump(tester, const PosScreen());

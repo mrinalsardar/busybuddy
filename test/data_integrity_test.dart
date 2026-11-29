@@ -439,15 +439,10 @@ void main() {
       expect((await ProductDao().getById(plain.id))!.priceMinor, 9999);
     });
 
-    for (final (isVariant, archived) in [
-      (false, false),
-      (true, false),
-      (false, true),
-      (true, true),
-    ]) {
+    for (final isVariant in [false, true]) {
       test(
           'a sync just before checkout records the current name and cost at the line price '
-          '(${archived ? 'archived ' : ''}${isVariant ? 'variant' : 'plain'} line)', () async {
+          '(${isVariant ? 'variant' : 'plain'} line)', () async {
         const shirt = Product(id: 'shirt', profileId: 'profile-1', name: 'Shirt', priceMinor: 500);
         const medium = ProductVariant(
             id: 'm', productId: 'shirt', profileId: 'profile-1', size: 'M', stockQty: 5);
@@ -459,8 +454,8 @@ void main() {
         final id = isVariant ? shirt.id : plain.id;
         final database = await DatabaseHelper().database;
         await database.execute(
-            "UPDATE product SET name = 'Renamed', price_minor = 12000, cost_price_minor = 7000, "
-            'archived = ? WHERE id = ?', [archived ? 1 : 0, id]);
+            "UPDATE product SET name = 'Renamed', price_minor = 12000, cost_price_minor = 7000 "
+            'WHERE id = ?', [id]);
         await database.execute("UPDATE product_variant SET size = 'L' WHERE id = 'm'");
 
         // No wait: the change notification has not reached the cart.
@@ -475,6 +470,53 @@ void main() {
         expect(sale.subtotalMinor, price);
         expect(sale.totalMinor, price);
       });
+    }
+
+    for (final (change, isVariant, sql) in [
+      ('archived product', false, "UPDATE product SET archived = 1 WHERE id = 'product-2'"),
+      ('archived product', true, "UPDATE product SET archived = 1 WHERE id = 'product-1'"),
+      ('deleted product', false, "DELETE FROM product WHERE id = 'product-2'"),
+      ('deleted product', true, "DELETE FROM product WHERE id = 'product-1'"),
+      ('deleted variant', true, "DELETE FROM product_variant WHERE id = 'variant-1'"),
+    ]) {
+      for (final oversell in [false, true]) {
+        test(
+            'a ${isVariant ? 'variant' : 'plain'} line with a $change just before checkout '
+            'is refused with oversell ${oversell ? 'on' : 'off'}', () async {
+          final notifier = container.read(activeProfileProvider.notifier);
+          await notifier.updateProfile(
+              container.read(activeProfileProvider).value!.copyWith(allowOversell: oversell));
+          final cart = container.read(cartProvider);
+          // An available line first: it must not be recorded or lose stock either.
+          cart.addItem(plain.copyWith(id: 'other', name: 'Other', stockQty: 3));
+          await ProductDao()
+              .insert(plain.copyWith(id: 'other', name: 'Other', stockQty: 3));
+          isVariant ? cart.addItem(product, variant: variant) : cart.addItem(plain);
+          await (await db).execute(sql);
+
+          // No wait: the change notification has not reached the cart.
+          await expectLater(
+              container.read(checkoutProvider)(),
+              throwsA(isA<SaleRejectedException>().having(
+                  (e) => e.message, 'message', contains('is no longer available'))));
+
+          expect(await SaleDao().getByProfile(profile.id), isEmpty);
+          expect(await (await db).getAll('SELECT * FROM sale_item'), isEmpty);
+          expect(await stockOf('other'), 3);
+          expect([for (final i in cart.items) (i.qty, i.unitPriceMinor)],
+              [(1, 9999), (1, isVariant ? 10000 : 9999)]);
+          // The line can't grow, from the stepper or by adding it again.
+          final line = cart.items.last;
+          expect(cart.updateQty(line.cartKey, 2), isFalse);
+          expect(
+              isVariant ? cart.addItem(product, variant: variant) : cart.addItem(plain), isFalse);
+          expect(line.qty, 1);
+
+          cart.removeItem(line.cartKey);
+          await container.read(checkoutProvider)();
+          expect(await SaleDao().getByProfile(profile.id), hasLength(1));
+        });
+      }
     }
 
     test('sale detail lists the items, and hides cost from staff', () async {

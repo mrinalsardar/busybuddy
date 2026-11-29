@@ -29,6 +29,10 @@ class CartItem {
   /// Current stock on hand. Checkout re-checks it in the DB.
   int available;
 
+  /// The product is archived or deleted, or the variant is deleted. The line
+  /// can't grow or be sold until that is undone.
+  bool unavailable = false;
+
   CartItem({required this.product, this.variant, this.qty = 1})
       : unitPriceMinor = product.priceMinor,
         _knownPriceMinor = product.priceMinor,
@@ -89,12 +93,14 @@ class CartNotifier extends ChangeNotifier {
 
   int get itemCount => _items.fold(0, (sum, item) => sum + item.qty);
 
-  /// Adds one unit. Returns false (and changes nothing) if that would exceed
-  /// the stock on hand and oversells aren't allowed.
+  /// Adds one unit. Returns false (and changes nothing) if the line is
+  /// unavailable, or that would exceed the stock on hand and oversells aren't
+  /// allowed.
   bool addItem(Product product, {ProductVariant? variant}) {
     final key = variant != null ? '${product.id}_${variant.id}' : product.id;
     final idx = _items.indexWhere((i) => i.cartKey == key);
     if (idx >= 0) {
+      if (_items[idx].unavailable) return false;
       if (!_allowOversell() && _items[idx].qty >= _items[idx].available) return false;
       _items[idx].qty++;
     } else {
@@ -112,15 +118,17 @@ class CartNotifier extends ChangeNotifier {
   }
 
   /// Sets a line's quantity; 0 or less removes it. Returns false (and changes
-  /// nothing) if raising it to [qty] exceeds the stock on hand and oversells
-  /// aren't allowed.
+  /// nothing) if raising it to [qty] is on an unavailable line, or exceeds the
+  /// stock on hand and oversells aren't allowed.
   bool updateQty(String cartKey, int qty) {
     final idx = _items.indexWhere((i) => i.cartKey == cartKey);
     if (idx < 0) return true;
     if (qty <= 0) {
       _items.removeAt(idx);
     } else {
-      if (!_allowOversell() && qty > _items[idx].qty && qty > _items[idx].available) {
+      final item = _items[idx];
+      if (qty > item.qty &&
+          (item.unavailable || (!_allowOversell() && qty > item.available))) {
         return false;
       }
       _items[idx].qty = qty;
@@ -138,6 +146,9 @@ class CartNotifier extends ChangeNotifier {
       final variant = stock.variants[item.variant?.id];
       item.available =
           (item.variant == null ? product?.stockQty : variant?.stockQty) ?? 0;
+      item.unavailable = product == null ||
+          product.archived ||
+          (item.variant != null && variant == null);
       if (product == null) continue;
       if (item.variant != null) {
         if (variant == null) continue;
