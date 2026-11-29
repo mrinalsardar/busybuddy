@@ -54,7 +54,7 @@ Future<void> _recordRejectedEdit() async {
   await db.execute(
       'INSERT INTO upload_error (id, table_name, op, row_id, data, code, label, created_at, crud_id, waiting) '
       "VALUES ('e1', 'product', 'PATCH', 'laces', ?, '42501', 'Laces', '2026-11-01T09:30:00.000Z', 1, 0)",
-      ['{"price_minor":700,"cost_price_minor":321}']);
+      ['{"price_minor":700,"cost_price_minor":321,"image_path":null}']);
 }
 
 void main() {
@@ -198,6 +198,7 @@ void main() {
       expect(inDialog('may replace newer changes'), findsOneWidget);
       expect(inDialog('Change to product: Laces'), findsOneWidget);
       expect(inDialog('Price: INR 7.00'), findsOneWidget);
+      expect(inDialog('Picture removed'), findsOneWidget);
       expect(inDialog('3.21'), role == 'owner' ? findsOneWidget : findsNothing);
 
       await tap(tester, inDialog('Cancel'));
@@ -211,6 +212,24 @@ void main() {
 
       expect(find.text('Change to product: Laces'), findsNothing);
       expect((await queued()).single, contains('PATCH'));
+    });
+  }
+
+  for (final role in ['owner', 'staff']) {
+    screenTest('delete shows the $role what an edit changes', (tester) async {
+      await tester.runAsync(_recordRejectedEdit);
+      await pumpApp(tester, role: role);
+      await tap(tester, find.text('Review'));
+      expect(find.text('Picture removed'), findsOneWidget);
+
+      await tap(tester, find.text('Delete'));
+
+      Finder inDialog(String text) =>
+          find.descendant(of: find.byType(AlertDialog), matching: find.textContaining(text));
+      expect(inDialog('Change to product: Laces'), findsOneWidget);
+      expect(inDialog('Picture removed'), findsOneWidget);
+      expect(inDialog('3.21'), role == 'owner' ? findsOneWidget : findsNothing);
+      await tap(tester, inDialog('Cancel'));
     });
   }
 

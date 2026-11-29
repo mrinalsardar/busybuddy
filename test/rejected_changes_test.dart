@@ -10,6 +10,8 @@ import 'package:busybuddy/core/db/rejected_changes.dart';
 import 'package:busybuddy/core/db/supabase_connector.dart';
 import 'package:busybuddy/core/db/sync_session.dart';
 import 'package:busybuddy/core/models/models.dart';
+import 'package:busybuddy/core/utils/money.dart';
+import 'package:busybuddy/features/sync/screens/change_description.dart';
 import 'package:powersync/powersync.dart';
 
 import 'supabase_connector_test.dart' show FakeSupabase, Sent, sell, signIn;
@@ -415,6 +417,80 @@ void main() {
     expect(server.to('stock_movement'), isEmpty);
     expect((await cards()).single.changes.map(describe),
         ['rejected PUT product_variant', 'waiting PUT stock_movement']);
+  });
+
+  group('what a refused edit is called', () {
+    const shoe = Product(id: 'shoe', profileId: 'profile-1', name: 'Shoe', priceMinor: 500);
+    const red = ProductVariant(
+        id: 'v42', productId: 'shoe', profileId: 'profile-1', size: '42', color: 'Red', stockQty: 5);
+    const plain = ProductVariant(id: 'v43', productId: 'shoe', profileId: 'profile-1', size: '43', stockQty: 2);
+
+    Future<List<ChangeDescription>> refusedEdits(Future<void> Function() edit) async {
+      await ProductDao().saveWithVariants(shoe, isNew: true, variants: [red, plain]);
+      await upload();
+      server.reply = (s) => s.method == 'PATCH' || s.method == 'DELETE' ? (code: '42501', status: 403) : null;
+      await edit();
+      await upload();
+      final all = await (await database()).readTransaction(loadUnsentChanges);
+      return [
+        for (final c in all)
+          if (c.main.table != 'stock_movement')
+            describeChange(c, all, money: MoneyFormat.fallback, showCost: false)
+      ];
+    }
+
+    List<String> variantTitles(List<ChangeDescription> list) =>
+        [for (final d in list) if (d.title.contains('variant')) d.title];
+
+    test('two removed variants are told apart by product, size and colour', () async {
+      final list = await refusedEdits(
+          () => ProductDao().saveWithVariants(shoe, isNew: false, variants: const []));
+
+      expect(variantTitles(list),
+          unorderedEquals(['Removal of variant: Shoe, 42 / Red', 'Removal of variant: Shoe, 43']));
+    });
+
+    test('an edited variant is named as it is after the edit', () async {
+      final list = await refusedEdits(() => ProductDao()
+          .saveWithVariants(shoe, isNew: false, variants: [red.copyWith(color: 'Blue'), plain]));
+
+      expect(variantTitles(list), ['Change to variant: Shoe, 42 / Blue']);
+    });
+
+    test('a variant edited and then removed before uploading keeps its name', () async {
+      final list = await refusedEdits(() async {
+        await ProductDao().saveWithVariants(shoe, isNew: false, variants: [red.copyWith(color: 'Blue'), plain]);
+        await ProductDao().saveWithVariants(shoe, isNew: false, variants: [plain]);
+      });
+
+      expect(variantTitles(list),
+          ['Change to variant: Shoe, 42 / Blue', 'Removal of variant: Shoe, 42 / Blue']);
+    });
+
+    test('a changed and a removed picture say so', () async {
+      final list = await refusedEdits(() async {
+        await ProductDao().update(good.copyWith(imagePath: 'profile-1/good/a.jpg'), good.id);
+        await ProductDao().update(good, good.id);
+      });
+
+      expect(list.map((d) => (d.title, d.details.join())), [
+        ('Change to product: Laces', 'Picture changed'),
+        ('Change to product: Laces', 'Picture removed'),
+      ]);
+    });
+
+    test('a variant nothing is known about is just a variant', () async {
+      final db = await database();
+      await db.execute('INSERT INTO powersync_crud (op, id, type) VALUES (?, ?, ?)',
+          ['DELETE', 'unknown', 'product_variant']);
+      server.reply = (_) => (code: '42501', status: 403);
+
+      await upload();
+
+      final all = await db.readTransaction(loadUnsentChanges);
+      expect(describeChange(all.single, all, money: MoneyFormat.fallback, showCost: false).title,
+          'Removal of variant');
+    });
   });
 
   test('a rejected edit is sent again even when the row has left the device', () async {

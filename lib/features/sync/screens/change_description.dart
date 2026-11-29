@@ -96,6 +96,8 @@ ChangeDescription describeChange(
   final name = (data['name'] ?? o.label) as String?;
   final kind = switch (o.op) { 'PUT' => 'New $noun', 'DELETE' => 'Removal of $noun', _ => 'Change to $noun' };
   return ChangeDescription(name == null ? kind : '$kind: $name', [
+    if (o.op == 'PATCH' && data.containsKey('image_path'))
+      data['image_path'] == null ? 'Picture removed' : 'Picture changed',
     for (final e in data.entries)
       if (!_hiddenFields.contains(e.key) && (showCost || e.key != 'cost_price_minor'))
         '${_fieldNames[e.key] ?? _sentence(e.key)}: '

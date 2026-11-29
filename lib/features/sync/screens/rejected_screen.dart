@@ -27,6 +27,20 @@ class _RejectedScreenState extends ConsumerState<RejectedScreen> {
 
   MoneyFormat get _money => ref.read(activeProfileProvider).value?.money ?? MoneyFormat.fallback;
 
+  /// [changes] as the confirmations list them.
+  List<Widget> _listed(List<UnsentChange> changes, List<UnsentChange> all) {
+    final showCost = ref.read(isOwnerProvider);
+    return [
+      for (final description in [
+        for (final c in changes) describeChange(c, all, money: _money, showCost: showCost),
+      ]) ...[
+        const SizedBox(height: 12),
+        Text('• ${description.title}'),
+        for (final line in description.details) Text(line),
+      ],
+    ];
+  }
+
   Future<void> _run(Future<void> Function() action, {String? done}) async {
     setState(() => _busy = true);
     String? error;
@@ -51,7 +65,6 @@ class _RejectedScreenState extends ConsumerState<RejectedScreen> {
   Future<void> _sendAgain(RejectedCard card, List<UnsentChange> all) async {
     final sent = sendableChanges(card.changes, all);
     if (sent.any((c) => c.ops.any((o) => o.op == 'PATCH' || o.op == 'DELETE'))) {
-      final showCost = ref.read(isOwnerProvider);
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -63,13 +76,7 @@ class _RejectedScreenState extends ConsumerState<RejectedScreen> {
               children: [
                 const Text('These will be sent. They may replace newer changes already saved online.',
                     style: TextStyle(fontWeight: FontWeight.w700)),
-                for (final description in [
-                  for (final c in sent) describeChange(c, all, money: _money, showCost: showCost),
-                ]) ...[
-                  const SizedBox(height: 12),
-                  Text('• ${description.title}'),
-                  for (final line in description.details) Text(line),
-                ],
+                ..._listed(sent, all),
               ],
             ),
           ),
@@ -100,9 +107,7 @@ class _RejectedScreenState extends ConsumerState<RejectedScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('These will be removed from this device and never saved online:'),
-              const SizedBox(height: 12),
-              for (final c in doomed)
-                Text('• ${describeChange(c, all, money: _money, showCost: false).title}'),
+              ..._listed(doomed, all),
               if (sales.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(

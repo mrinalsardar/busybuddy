@@ -7,6 +7,7 @@ import 'package:sqlite_async/sqlite_async.dart' show SqliteWriteContext;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../images/product_image_store.dart';
+import '../models/product_variant.dart';
 import 'db_time.dart';
 import 'local_owner.dart';
 import 'rejected_changes.dart';
@@ -261,14 +262,38 @@ class SupabaseConnector extends PowerSyncBackendConnector {
   /// Tables whose rows have a name.
   static const _namedTables = {'business_profile', 'product', 'customer', 'supplier'};
 
-  /// The name to show for [op]'s row: its own, or its product's.
-  Future<Object?> _label(SqliteWriteContext tx, CrudEntry op) async {
+  /// The name to show for [op]'s row: its own, a stock change's product's, or
+  /// a variant's (see [_variantLabel]).
+  Future<String?> _label(SqliteWriteContext tx, CrudEntry op) async {
+    if (op.table == 'product_variant') return _variantLabel(tx, op);
     final productId = op.opData?['product_id'];
-    final (table, id) = const {'stock_movement', 'product_variant'}.contains(op.table) && productId != null
-        ? ('product', productId)
+    final (table, id) = op.table == 'stock_movement' && productId != null
+        ? ('product', productId as String)
         : (op.table, op.id);
-    if (!_namedTables.contains(table)) return null;
-    return (await tx.getOptional('SELECT name FROM $table WHERE id = ?', [id]))?['name'];
+    return _namedTables.contains(table) ? _name(tx, table, id) : null;
+  }
+
+  Future<String?> _name(SqliteWriteContext tx, String table, String id) async =>
+      (await tx.getOptional('SELECT name FROM $table WHERE id = ?', [id]))?['name'] as String?;
+
+  /// The product's name with the variant's size and colour, as far as they are
+  /// known. A removed variant has left its table, so the queued change tells
+  /// what it was.
+  Future<String?> _variantLabel(SqliteWriteContext tx, CrudEntry op) async {
+    final Map<String, dynamic> variant =
+        await tx.getOptional('SELECT product_id, size, color FROM product_variant WHERE id = ?', [op.id]) ??
+            {...?op.previousValues, ...?op.opData};
+    final productId = variant['product_id'] as String?;
+    final product = productId == null ? null : await _name(tx, 'product', productId);
+    final sizeAndColor = ProductVariant(
+      id: op.id,
+      productId: productId ?? '',
+      profileId: '',
+      size: variant['size'] as String?,
+      color: variant['color'] as String?,
+    ).displayName;
+    final parts = [?product, if (sizeAndColor.isNotEmpty) sizeAndColor];
+    return parts.isEmpty ? null : parts.join(', ');
   }
 
   Future<void> _record(SqliteWriteContext tx, List<CrudEntry> ops,

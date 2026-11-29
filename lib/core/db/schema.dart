@@ -86,6 +86,8 @@ const schema = Schema([
       Index('product', [IndexedColumn('product_id')]),
     ],
     ignoreEmptyUpdates: true,
+    // A queued removal keeps what the variant was, to name it if refused.
+    trackPreviousValues: TrackPreviousValuesOptions(),
   ),
   Table(
     'customer',
@@ -251,7 +253,7 @@ const schema = Schema([
     Column.integer('crud_id'),
     // 1: not sent, because it needs a row the server does not have.
     Column.integer('waiting'),
-    // The changed row's name, to show an edit of a row that is gone.
+    // What to call the changed row, to show an edit of a row that is gone.
     Column.text('label'),
   ]),
 ]);
