@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 import '../../../core/db/base_dao.dart' show maxCount;
 import '../../../core/db/data_exceptions.dart';
+import '../../../core/db/database_helper.dart';
+import '../../../core/db/rejected_changes.dart';
 import '../../../core/images/image_processor.dart';
 import '../../../core/images/image_providers.dart';
 import '../../../core/images/product_image.dart';
@@ -20,7 +22,11 @@ import '../providers/inventory_providers.dart';
 
 class ProductFormScreen extends ConsumerStatefulWidget {
   final String? productId;
-  const ProductFormScreen({super.key, this.productId});
+
+  /// A new product the server refused, to correct and send (see
+  /// rejected_changes.dart).
+  final String? fixProductId;
+  const ProductFormScreen({super.key, this.productId, this.fixProductId});
 
   @override
   ConsumerState<ProductFormScreen> createState() => _ProductFormScreenState();
@@ -40,6 +46,11 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   bool _saving = false;
   bool _isEdit = false;
   Product? _existing;
+  ProductDraft? _draft;
+
+  bool get _isFix => widget.fixProductId != null;
+
+  String get _listRoute => _isFix ? '/settings/rejected' : '/inventory';
 
   // Picture: the saved one stays unless the user picks another (_newImage,
   // already resized) or removes it (_removeImage).
@@ -54,7 +65,8 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
   final Set<String> _storedVariantIds = {};
 
   bool get _showVariants =>
-      ref.read(activeProfileProvider).value?.variantSupport ?? false;
+      (ref.read(activeProfileProvider).value?.variantSupport ?? false) ||
+      (_draft?.variants.isNotEmpty ?? false);
 
   MoneyFormat get _money =>
       ref.read(activeProfileProvider).value?.money ?? MoneyFormat.fallback;
@@ -69,13 +81,32 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     super.initState();
     _isEdit = widget.productId != null;
     if (_isEdit) _loadProduct();
+    if (_isFix) _loadDraft();
   }
 
-  Future<void> _loadProduct() async {
-    final dao = ref.read(productDaoProvider);
-    final p = await dao.getById(widget.productId!);
-    if (p == null || !mounted) return;
-    _existing = p;
+  Future<void> _loadDraft() async {
+    final ProductDraft draft;
+    try {
+      draft = await (await DatabaseHelper().database)
+          .readTransaction((tx) => loadProductDraft(tx, widget.fixProductId!));
+    } on RejectedChangeGoneException catch (e) {
+      if (!mounted) return;
+      _showError(e.message);
+      context.go(_listRoute);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _draft = draft;
+      _existing = draft.product;
+      _fill(draft.product);
+      for (final v in draft.variants) {
+        _variants.add(_VariantEntry.stored(v));
+      }
+    });
+  }
+
+  void _fill(Product p) {
     _nameCtrl.text = p.name;
     _skuCtrl.text = p.sku ?? '';
     _barcodeCtrl.text = p.barcode ?? '';
@@ -85,6 +116,14 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     _stockCtrl.text = p.stockQty.toString();
     _lowStockCtrl.text = p.lowStockThreshold.toString();
     _expiryDate = p.expiryDate;
+  }
+
+  Future<void> _loadProduct() async {
+    final dao = ref.read(productDaoProvider);
+    final p = await dao.getById(widget.productId!);
+    if (p == null || !mounted) return;
+    _existing = p;
+    _fill(p);
 
     if (_showVariants) {
       final variantDao = ref.read(productVariantDaoProvider);
@@ -249,13 +288,17 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
             .toList();
 
     try {
-      await dao.saveWithVariants(product, isNew: !_isEdit, variants: variants);
+      if (_isFix) {
+        await dao.sendFixed(product, _draft!, variants: variants);
+      } else {
+        await dao.saveWithVariants(product, isNew: !_isEdit, variants: variants);
+      }
     } catch (e) {
       // Not saved: the new picture file is not wanted.
       if (newImagePath != null) await _store.deleteLocal(newImagePath);
       if (!mounted) return;
       setState(() => _saving = false);
-      _showError(e is DuplicateCodeException ? e.message : 'Could not save product: $e');
+      _showError(e is DataException ? e.message : 'Could not save product: $e');
       return;
     }
     // Saved: the replaced or removed picture's file is not wanted on this
@@ -263,7 +306,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     if (oldImagePath != null && oldImagePath != imagePath) await _store.deleteLocal(oldImagePath);
 
     invalidateProductViews(ref.invalidate);
-    if (mounted) context.go('/inventory');
+    if (mounted) context.go(_listRoute);
   }
 
   Future<void> _delete() async {
@@ -389,9 +432,9 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => context.go('/inventory'),
+          onPressed: () => context.go(_listRoute),
         ),
-        title: Text(_isEdit ? 'Edit Product' : 'New Product'),
+        title: Text(_isFix ? 'Fix Product' : _isEdit ? 'Edit Product' : 'New Product'),
         actions: [
           if (_isEdit)
             IconButton(
@@ -400,10 +443,15 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
             ),
         ],
       ),
-      body: SingleChildScrollView(
+      // Nothing to save until the refused product is loaded.
+      body: _isFix && _draft == null
+          ? const Center(child: CircularProgressIndicator())
+          : SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         child: Form(
           key: _formKey,
+          // Marks the refused value before the user does anything.
+          autovalidateMode: _isFix ? AutovalidateMode.always : AutovalidateMode.disabled,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -614,7 +662,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                           height: 24,
                           child: CircularProgressIndicator(
                               strokeWidth: 2.5, color: context.colors.buttonSpinner))
-                      : Text(_isEdit ? 'Update Product' : 'Save Product'),
+                      : Text(_isFix ? 'Fix and Send' : _isEdit ? 'Update Product' : 'Save Product'),
                 ),
               ),
             ],

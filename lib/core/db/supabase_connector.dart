@@ -261,13 +261,21 @@ class SupabaseConnector extends PowerSyncBackendConnector {
   /// Tables whose rows have a name.
   static const _namedTables = {'business_profile', 'product', 'customer', 'supplier'};
 
+  /// The name to show for [op]'s row: its own, or its product's.
+  Future<Object?> _label(SqliteWriteContext tx, CrudEntry op) async {
+    final productId = op.opData?['product_id'];
+    final (table, id) = const {'stock_movement', 'product_variant'}.contains(op.table) && productId != null
+        ? ('product', productId)
+        : (op.table, op.id);
+    if (!_namedTables.contains(table)) return null;
+    return (await tx.getOptional('SELECT name FROM $table WHERE id = ?', [id]))?['name'];
+  }
+
   Future<void> _record(SqliteWriteContext tx, List<CrudEntry> ops,
       {String? code, String? message, bool waiting = false}) async {
     final now = toDbTime(DateTime.now());
     for (final op in ops) {
-      final named = _namedTables.contains(op.table)
-          ? await tx.getOptional('SELECT name FROM ${op.table} WHERE id = ?', [op.id])
-          : null;
+      final label = await _label(tx, op);
       await tx.execute(
         'INSERT INTO upload_error (id, table_name, op, row_id, data, code, message, created_at, '
         'crud_id, waiting, label) VALUES (uuid(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -281,7 +289,7 @@ class SupabaseConnector extends PowerSyncBackendConnector {
           now,
           op.clientId,
           waiting ? 1 : 0,
-          named?['name'],
+          label,
         ],
       );
     }

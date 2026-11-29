@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/plural.dart';
+import '../sync/providers/rejected_providers.dart';
 
 /// Bottom‐nav shell that wraps all main tabs.
 class HomeShell extends StatelessWidget {
@@ -28,7 +31,11 @@ class HomeShell extends StatelessWidget {
     final idx = _currentIndex(context);
     return Scaffold(
       body: child,
-      bottomNavigationBar: Container(
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const _RejectedBanner(),
+          Container(
         decoration: BoxDecoration(
           color: context.colors.card,
           boxShadow: [
@@ -54,6 +61,43 @@ class HomeShell extends StatelessWidget {
                 );
               }),
             ),
+          ),
+        ),
+      ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Stays above the tabs while a change is not saved on the server.
+class _RejectedBanner extends ConsumerWidget {
+  const _RejectedBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final count = ref.watch(unsentCountProvider);
+    if (count == 0) return const SizedBox.shrink();
+    return Material(
+      color: context.colors.error.withValues(alpha: 0.12),
+      child: InkWell(
+        onTap: () => context.go('/settings/rejected'),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              Icon(Icons.cloud_off_rounded, size: 20, color: context.colors.error),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '${countLabel(count, 'change')} ${count == 1 ? 'was' : 'were'} not saved online',
+                  style: TextStyle(fontSize: 13, color: context.colors.textPrimary),
+                ),
+              ),
+              Text('Review',
+                  style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w700, color: context.colors.error)),
+            ],
           ),
         ),
       ),

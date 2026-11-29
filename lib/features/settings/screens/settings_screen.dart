@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../../../core/auth/auth_repository.dart';
 import '../../../core/db/database_helper.dart';
 import '../../../core/db/local_owner.dart';
@@ -11,6 +12,7 @@ import '../../../core/theme/theme_mode_provider.dart';
 import '../../../core/utils/money.dart';
 import '../../../core/utils/plural.dart';
 import '../../sales/providers/sales_providers.dart';
+import '../../sync/providers/rejected_providers.dart';
 import '../providers/settings_providers.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -81,28 +83,35 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Future<void> _signOut(BuildContext context, WidgetRef ref) async {
-    // Signing out removes this device's copy of the shop, so changes and
-    // pictures that have not uploaded yet would be lost.
+    // Signing out removes this device's copy of the shop, so whatever is not
+    // saved on the server would be lost.
     final unsent = await LocalOwner.unsentCounts(await DatabaseHelper().database);
     if (!context.mounted) return;
     final lost = [
       if (unsent.changes > 0) countLabel(unsent.changes, 'change'),
       if (unsent.pictures > 0) countLabel(unsent.pictures, 'product picture'),
     ].join(' and ');
+    final warning = [
+      if (lost.isNotEmpty) 'Not uploaded yet: $lost.',
+      if (unsent.rejected > 0)
+        '${countLabel(unsent.rejected, 'change')} the server did not accept will be deleted.',
+      if (lost.isNotEmpty || unsent.rejected > 0) 'Signing out removes them from this device for good.',
+      if (lost.isNotEmpty) 'Connect to the internet and wait for the upload first.',
+      if (unsent.rejected > 0) 'Review them under Not saved online first.',
+    ].join(' ');
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Sign out?'),
-        content: Text(lost.isNotEmpty
-            ? 'Not uploaded yet: $lost. Signing out deletes them from this device for good. '
-                'Connect to the internet and wait for the upload first.'
+        content: Text(warning.isNotEmpty
+            ? warning
             : 'This removes the shop data from this device. It stays in your shop online '
                 'and comes back when you sign in again.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(lost.isNotEmpty ? 'Sign out anyway' : 'Sign out'),
+            child: Text(warning.isNotEmpty ? 'Sign out anyway' : 'Sign out'),
           ),
         ],
       ),
@@ -123,6 +132,7 @@ class SettingsScreen extends ConsumerWidget {
     final canEditCurrency = ref.watch(canEditCurrencyProvider).value ?? false;
     final isOwner = ref.watch(isOwnerProvider);
     final signedIn = ref.watch(authProvider) != null;
+    final unsaved = ref.watch(unsentCountProvider);
     if (profile == null) return const Scaffold();
 
     return Scaffold(
@@ -130,6 +140,14 @@ class SettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
+          if (unsaved > 0)
+            ListTile(
+              leading: Icon(Icons.cloud_off_rounded, color: context.colors.error),
+              title: const Text('Not saved online'),
+              subtitle: Text(countLabel(unsaved, 'change')),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.go('/settings/rejected'),
+            ),
           // A device preference, so staff can change it too: it sits above the
           // owner-only notice.
           _section(context, 'Appearance'),

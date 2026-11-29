@@ -42,7 +42,7 @@ class _OwnerConflictScreenState extends ConsumerState<OwnerConflictScreen> {
         title: const Text('Discard unsynced changes?'),
         content: const Text(
             'Changes made on this device under the other account, such as sales, stock or '
-            'product pictures, have not uploaded. Discarding deletes them for good.'),
+            'product pictures, are not saved online. Discarding deletes them for good.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Discard changes')),
@@ -71,8 +71,9 @@ class _OwnerConflictScreenState extends ConsumerState<OwnerConflictScreen> {
                       fontSize: 24, fontWeight: FontWeight.w700, color: context.colors.textPrimary)),
               const SizedBox(height: 8),
               Text(
-                'This device holds changes made as $account that have not uploaded yet. '
-                'Sign back in as that account while online so they can upload, or discard them.',
+                'This device holds changes made as $account that are not saved online. '
+                'Sign back in as that account while online so they can upload, and to review '
+                'any the server did not accept, or discard them.',
                 style: TextStyle(fontSize: 15, color: context.colors.textSecondary),
               ),
               const SizedBox(height: 24),

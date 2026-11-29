@@ -1,0 +1,193 @@
+import 'package:busybuddy/core/dao/daos.dart';
+import 'package:busybuddy/core/db/database_helper.dart';
+import 'package:busybuddy/core/db/rejected_changes.dart';
+import 'package:busybuddy/core/models/models.dart';
+import 'package:busybuddy/core/providers/core_providers.dart';
+import 'package:busybuddy/core/router/app_router.dart';
+import 'package:busybuddy/core/theme/app_theme.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'auth_test.dart' show FakeAuth, FakeProfileDao;
+import 'test_db.dart';
+
+const _shop = BusinessProfile(id: 'shop-1', name: 'Shop', type: BusinessType.general);
+
+/// Lets the database's real I/O and the widgets' fake timers both progress.
+Future<void> _settle(WidgetTester tester, {int turns = 15}) async {
+  for (var i = 0; i < turns; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+/// What SupabaseConnector records when the server refuses the new product
+/// "Big" and sets aside its opening stock and a sale of it.
+Future<void> _recordRejectedProduct() async {
+  final db = await DatabaseHelper().database;
+  Future<void> record(int order, String table, String rowId, String data,
+          {String? code, String? message, bool waiting = false}) =>
+      db.execute(
+          'INSERT INTO upload_error (id, table_name, op, row_id, data, code, message, created_at, crud_id, waiting) '
+          "VALUES (?, ?, 'PUT', ?, ?, ?, ?, '2026-11-01T09:30:00.000Z', ?, ?)",
+          ['e$order', table, rowId, data, code, message, order, waiting ? 1 : 0]);
+  await record(1, 'product', 'big',
+      '{"profile_id":"shop-1","name":"Big","price_minor":500,"cost_price_minor":321,"low_stock_threshold":3000000000,"archived":0}',
+      code: '22003', message: 'value "3000000000" is out of range for type integer');
+  await record(2, 'stock_movement', 'm1',
+      '{"profile_id":"shop-1","product_id":"big","delta":10,"reason":"initial"}',
+      waiting: true);
+  await record(3, 'sale', 's1',
+      '{"profile_id":"shop-1","total_minor":1000,"payment_method":"cash","created_at":"2026-11-01T09:30:00.000Z"}',
+      waiting: true);
+  await record(4, 'sale_item', 'i1',
+      '{"sale_id":"s1","profile_id":"shop-1","product_id":"big","product_name":"Big","qty":2,"unit_price_minor":500}',
+      waiting: true);
+}
+
+void main() {
+  useTestDatabase(close: false);
+
+  Future<ProviderContainer> pumpApp(WidgetTester tester, {String role = 'owner'}) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    final container = ProviderContainer(overrides: [
+      authRepositoryProvider.overrideWithValue(FakeAuth(user: 'user-1')),
+      businessProfileDaoProvider.overrideWithValue(FakeProfileDao()
+        ..profile = _shop
+        ..role = role),
+      syncStateProvider.overrideWith((_) => const Stream.empty()),
+    ]);
+    addTearDown(container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: Consumer(
+          builder: (_, ref, _) =>
+              MaterialApp.router(theme: AppTheme.lightTheme, routerConfig: ref.watch(routerProvider))),
+    ));
+    await _settle(tester);
+    return container;
+  }
+
+  void screenTest(String name, Future<void> Function(WidgetTester tester) body) {
+    testWidgets(name, (tester) async {
+      await body(tester);
+      await tester.pumpWidget(const SizedBox());
+      await _settle(tester);
+    });
+  }
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pump();
+    await tester.tap(finder);
+    await _settle(tester);
+  }
+
+  screenTest('a banner appears on every tab once a change is refused', (tester) async {
+    await pumpApp(tester);
+    expect(find.textContaining('not saved online'), findsNothing);
+
+    await tester.runAsync(_recordRejectedProduct);
+    await _settle(tester);
+
+    for (final path in ['/', '/inventory', '/sales', '/settings']) {
+      GoRouter.of(tester.element(find.byType(Scaffold).first)).go(path);
+      await _settle(tester);
+      expect(find.text('3 changes were not saved online'), findsOneWidget, reason: path);
+    }
+    expect(find.widgetWithText(ListTile, 'Not saved online'), findsOneWidget);
+
+    await tap(tester, find.text('Review'));
+    expect(find.text('New product: Big'), findsOneWidget);
+    expect(find.textContaining('A value is not allowed'), findsOneWidget);
+    expect(find.textContaining('22003'), findsOneWidget);
+    expect(find.textContaining('Stock 10'), findsOneWidget);
+    expect(find.textContaining('Cost INR 3.21'), findsOneWidget);
+    expect(find.textContaining('Sale: INR 10.00'), findsOneWidget);
+    expect(find.textContaining('2 × Big at INR 5.00'), findsOneWidget);
+    expect(find.text('Waiting for new product: Big'), findsNWidgets(2));
+  });
+
+  screenTest('staff do not see cost prices', (tester) async {
+    await tester.runAsync(_recordRejectedProduct);
+    await pumpApp(tester, role: 'staff');
+    await tap(tester, find.text('Review'));
+
+    expect(find.text('New product: Big'), findsOneWidget);
+    expect(find.textContaining('3.21'), findsNothing);
+  });
+
+  screenTest('delete names what goes and removes nothing until confirmed', (tester) async {
+    await tester.runAsync(_recordRejectedProduct);
+    await pumpApp(tester);
+    await tap(tester, find.text('Review'));
+
+    await tap(tester, find.text('Delete'));
+    final dialog = find.byType(AlertDialog);
+    for (final text in ['New product: Big', 'Stock change: +10', 'Sale: INR 10.00', '1 sale totalling INR 10.00']) {
+      expect(find.descendant(of: dialog, matching: find.textContaining(text)), findsOneWidget, reason: text);
+    }
+    await tap(tester, find.text('Cancel'));
+    expect(find.text('3 changes were not saved online'), findsOneWidget);
+
+    await tap(tester, find.text('Delete'));
+    await tap(tester, find.descendant(of: dialog, matching: find.text('Delete for good')));
+
+    expect(find.textContaining('not saved online'), findsNothing);
+    expect(find.text('Nothing here. Every refused change has been dealt with.'), findsOneWidget);
+  });
+
+  screenTest('send again empties the list and queues the changes', (tester) async {
+    await tester.runAsync(_recordRejectedProduct);
+    await pumpApp(tester);
+    await tap(tester, find.text('Review'));
+
+    await tap(tester, find.text('Send again'));
+    // A turn of real I/O for each of the transaction's statements.
+    await _settle(tester, turns: 60);
+
+    expect(find.text('New product: Big'), findsNothing);
+    final queued = await tester.runAsync(
+        () async => (await DatabaseHelper().database).getNextCrudTransaction());
+    expect(queued!.crud.map((c) => c.table), ['product', 'stock_movement', 'sale', 'sale_item']);
+  });
+
+  screenTest('fix and send opens the form with the refused values and saves the same product', (tester) async {
+    await tester.runAsync(_recordRejectedProduct);
+    await pumpApp(tester);
+    await tap(tester, find.text('Review'));
+
+    await tap(tester, find.text('Fix and send'));
+
+    String text(String hint) => tester
+        .widget<TextField>(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == hint))
+        .controller!
+        .text;
+    expect(find.text('Fix Product'), findsOneWidget);
+    expect(text('Product Name'), 'Big');
+    expect(text('Suggested Price'), '5.00');
+    expect(text('Cost Price'), '3.21');
+    expect(text('Quantity'), '10');
+    expect(text('Low Stock Alert'), '3000000000');
+    // The refused value is marked before the user does anything.
+    expect(find.text('At most 2147483647'), findsOneWidget);
+
+    await tester.enterText(
+        find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'Low Stock Alert'), '3');
+    await tap(tester, find.text('Fix and Send'));
+    await _settle(tester, turns: 90);
+
+    expect(find.text('Fix Product'), findsNothing);
+    expect(find.text('Nothing here. Every refused change has been dealt with.'), findsOneWidget);
+    final saved = await tester.runAsync(() => ProductDao().getById('big'));
+    expect(saved!.lowStockThreshold, 3);
+    expect(saved.stockQty, 10);
+    final left = await tester.runAsync(
+        () async => (await DatabaseHelper().database).readTransaction(loadUnsentChanges));
+    expect(left, isEmpty);
+  });
+}

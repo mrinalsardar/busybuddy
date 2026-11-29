@@ -87,4 +87,18 @@ void main() {
     expect(find.textContaining('2 changes and 2 product pictures'), findsOneWidget);
     await close(tester);
   });
+
+  testWidgets('sign-out counts changes the server did not accept', (tester) async {
+    await tester.runAsync(() async => (await DatabaseHelper().database).execute(
+        'INSERT INTO upload_error (id, table_name, op, row_id, data, code) '
+        "VALUES ('e1', 'customer', 'PUT', 'c1', '{}', '22001'), ('e2', 'supplier', 'PUT', 's1', '{}', '22001')"));
+
+    await openSignOutDialog(tester);
+
+    expect(find.textContaining('stays in your shop online'), findsNothing);
+    expect(find.textContaining('2 changes the server did not accept will be deleted'), findsOneWidget);
+    expect(find.textContaining('Review them under Not saved online'), findsOneWidget);
+    expect(find.text('Sign out anyway'), findsOneWidget);
+    await close(tester);
+  });
 }

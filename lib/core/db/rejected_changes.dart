@@ -220,7 +220,7 @@ class ChangesStillQueuedException extends DataException {
 
 /// The card was resolved or changed since it was shown.
 class RejectedChangeGoneException extends DataException {
-  const RejectedChangeGoneException() : super('This change is no longer in the list.');
+  const RejectedChangeGoneException() : super('The list has changed. Check it and try again.');
 }
 
 /// Throws [ChangesStillQueuedException] if the upload queue holds a change
@@ -338,10 +338,12 @@ class ProductDraft {
   final List<UnsentChange> family;
 }
 
-/// The draft of the rejected new product [productId]. Throws
-/// [RejectedChangeGoneException] if it is not in the list.
-Future<ProductDraft> loadProductDraft(SqliteReadContext ctx, String productId) async {
-  final all = await loadUnsentChanges(ctx);
+Future<ProductDraft> loadProductDraft(SqliteReadContext ctx, String productId) async =>
+    productDraft(productId, await loadUnsentChanges(ctx));
+
+/// The draft of the rejected new product [productId] among [all] unsaved
+/// changes. Throws [RejectedChangeGoneException] if it is not one of them.
+ProductDraft productDraft(String productId, List<UnsentChange> all) {
   final root = all.firstWhere((c) => c.isNewProduct && !c.waiting && c.main.rowId == productId,
       orElse: () => throw const RejectedChangeGoneException());
   final family = withDependents([root], all);
