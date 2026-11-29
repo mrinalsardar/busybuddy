@@ -619,6 +619,95 @@ void main() {
     }
   }
 
+  /// Whether the POS tile named [name] can be tapped.
+  bool tileEnabled(WidgetTester tester, String name) =>
+      tester
+          .widget<InkWell>(find
+              .ancestor(of: find.text(name).first, matching: find.byType(InkWell))
+              .first)
+          .onTap !=
+      null;
+
+  /// A product with one variant per entry of [stocks], sizes 40, 41, ...
+  Future<void> addSizedShoe(WidgetTester tester, List<int> stocks) async {
+    await addProduct(tester, 'p1', 'Shoe', stock: 0);
+    await tester.runAsync(() async {
+      for (final (i, stock) in stocks.indexed) {
+        await ProductVariantDao().insert(ProductVariant(
+            id: 'v$i', productId: 'p1', profileId: 'shop-1', size: '${40 + i}', stockQty: stock));
+      }
+    });
+  }
+
+  for (final stocks in [
+    [-1, 1], // Total 0.
+    [-3, 1], // Total below 0.
+  ]) {
+    _screenTest('a tile is enabled when one size is in stock, sizes at $stocks', (tester) async {
+      await addSizedShoe(tester, stocks);
+      await _pump(tester, const PosScreen());
+      final cart =
+          ProviderScope.containerOf(tester.element(find.byType(PosScreen))).read(cartProvider);
+      expect(tileEnabled(tester, 'Shoe'), isTrue);
+
+      await tester.tap(find.text('Shoe'));
+      await _settle(tester);
+      // The size without stock stays unpickable.
+      expect(tester.widget<ListTile>(find.widgetWithText(ListTile, '40')).enabled, isFalse);
+      await tester.tap(find.text('41'));
+      await _settle(tester);
+
+      expect(cart.items.single.variant!.id, 'v1');
+    });
+  }
+
+  for (final oversell in [false, true]) {
+    _screenTest(
+        'a tile with every size out of stock is ${oversell ? 'enabled' : 'disabled'} '
+        'with oversell ${oversell ? 'on' : 'off'}', (tester) async {
+      await addSizedShoe(tester, [-1, 0]);
+      await addProduct(tester, 'p2', 'Belt', stock: 0);
+      await addProduct(tester, 'p3', 'Sock', stock: 1);
+      await _pump(tester, const PosScreen(), shop: _shop.copyWith(allowOversell: oversell));
+
+      expect(tileEnabled(tester, 'Shoe'), oversell);
+      expect(tileEnabled(tester, 'Belt'), oversell);
+      expect(tileEnabled(tester, 'Sock'), isTrue);
+    });
+  }
+
+  for (final bySync in [true, false]) {
+    _screenTest(
+        'a tile follows its sizes\' stock when it changes ${bySync ? 'by sync' : 'locally'} '
+        'and the total stays 0', (tester) async {
+      await addSizedShoe(tester, [0, 0]);
+      await _pump(tester, const PosScreen());
+      expect(tileEnabled(tester, 'Shoe'), isFalse);
+
+      // Only variant rows change, so the product total stays 0.
+      Future<void> setStock(int first, int second) async {
+        if (bySync) {
+          await _synced(tester,
+              "UPDATE product_variant SET stock_qty = CASE id WHEN 'v0' THEN $first "
+              'ELSE $second END');
+        } else {
+          await local(tester, () async {
+            for (final v in await ProductVariantDao().getByProduct('p1')) {
+              await ProductVariantDao()
+                  .update(v.copyWith(stockQty: v.id == 'v0' ? first : second), v.id);
+            }
+          });
+        }
+      }
+
+      await setStock(-1, 1);
+      expect(tileEnabled(tester, 'Shoe'), isTrue);
+
+      await setStock(0, 0);
+      expect(tileEnabled(tester, 'Shoe'), isFalse);
+    });
+  }
+
   _screenTest('a product archived while its variant picker is open is not added', (tester) async {
     await addProduct(tester, 'p1', 'Shoe', stock: 0);
     await addVariants(tester, [('v1', '40')]);

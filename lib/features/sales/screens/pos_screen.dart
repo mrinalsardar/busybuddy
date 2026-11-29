@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/dao/product_dao.dart' show ShopStock;
 import '../../../core/images/product_image.dart';
 import '../../../core/models/product.dart';
 import '../../../core/models/product_variant.dart';
@@ -61,6 +62,7 @@ class _ProductPicker extends ConsumerWidget {
     final productsAsync = ref.watch(posProductListProvider);
     final allowOversell =
         ref.watch(activeProfileProvider).value?.allowOversell ?? false;
+    final variantStock = _hasVariantInStock(ref.watch(shopStockProvider).value);
 
     return productsAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -95,7 +97,8 @@ class _ProductPicker extends ConsumerWidget {
               name: p.name,
               imagePath: p.imagePath,
               priceMinor: p.priceMinor,
-              canSell: allowOversell || p.stockQty > 0,
+              // A variant total of 0 or less can hide a variant in stock.
+              canSell: allowOversell || (variantStock[p.id] ?? p.stockQty > 0),
               money: money,
               onTap: () => _addToCart(context, ref, p),
             );
@@ -104,6 +107,15 @@ class _ProductPicker extends ConsumerWidget {
       },
     );
   }
+}
+
+/// For each product with variants, by id: whether any of them is in stock.
+Map<String, bool> _hasVariantInStock(ShopStock? stock) {
+  final result = <String, bool>{};
+  for (final v in stock?.variants.values ?? const <ProductVariant>[]) {
+    result[v.productId] = (result[v.productId] ?? false) || v.stockQty > 0;
+  }
+  return result;
 }
 
 /// Adds a product to the cart, asking for a variant first when it has any.
