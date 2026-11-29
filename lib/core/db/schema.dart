@@ -232,8 +232,10 @@ const schema = Schema([
     Column.text('path'),
     Column.text('created_at'),
   ]),
-  // Local only: uploads the server rejected permanently (see
-  // SupabaseConnector). They are skipped so later changes still upload.
+  // Local only: changes that are not saved on the server (see
+  // rejected_changes.dart): uploads the server rejected permanently, and
+  // changes that wait for one of them. SupabaseConnector takes them out of the
+  // queue so later changes still upload.
   Table.localOnly('upload_error', [
     Column.text('table_name'),
     // PUT | PATCH | DELETE
@@ -245,5 +247,11 @@ const schema = Schema([
     Column.text('code'),
     Column.text('message'),
     Column.text('created_at'),
+    // The upload queue's id of the change: its place in the original order.
+    Column.integer('crud_id'),
+    // 1: not sent, because it needs a row the server does not have.
+    Column.integer('waiting'),
+    // The changed row's name, to show an edit of a row that is gone.
+    Column.text('label'),
   ]),
 ]);

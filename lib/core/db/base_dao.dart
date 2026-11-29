@@ -98,6 +98,16 @@ Future<void> insertRow(SqliteWriteContext tx, String table, Map<String, Object?>
   );
 }
 
+/// Writes [row] to [table] as a new row, over any with its id: it uploads as a
+/// whole row either way.
+Future<void> replaceRow(SqliteWriteContext tx, String table, Map<String, Object?> row) async {
+  final cols = row.keys.toList();
+  await tx.execute(
+    'INSERT OR REPLACE INTO $table (${cols.join(', ')}) VALUES (${List.filled(cols.length, '?').join(', ')})',
+    [for (final c in cols) row[c]],
+  );
+}
+
 /// Sets [values] (any `id` key is ignored) on the row of [table] with [id].
 /// Returns 1, or 0 if there is no such row.
 Future<int> updateRow(SqliteWriteContext tx, String table, String id, Map<String, Object?> values) async {
