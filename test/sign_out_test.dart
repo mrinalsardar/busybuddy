@@ -63,7 +63,10 @@ void main() {
     await openSignOutDialog(tester);
 
     expect(find.textContaining('stays in your shop online'), findsNothing);
-    expect(find.textContaining('1 product picture'), findsOneWidget);
+    expect(
+        find.text('Not uploaded yet: 1 product picture. Signing out loses this for good. '
+            'Connect to the internet and wait for the upload first.'),
+        findsOneWidget);
     expect(find.text('Sign out anyway'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await _settle(tester);
@@ -96,8 +99,10 @@ void main() {
     await openSignOutDialog(tester);
 
     expect(find.textContaining('stays in your shop online'), findsNothing);
-    expect(find.textContaining('2 changes the server did not accept will be deleted'), findsOneWidget);
-    expect(find.textContaining('Review them under Not saved online'), findsOneWidget);
+    expect(
+        find.text('2 changes the server did not accept will be deleted. '
+            'Review them under Not saved online first.'),
+        findsOneWidget);
     expect(find.text('Sign out anyway'), findsOneWidget);
     await close(tester);
   });

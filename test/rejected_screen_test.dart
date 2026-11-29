@@ -106,6 +106,8 @@ void main() {
     expect(find.textContaining('A value is not allowed'), findsOneWidget);
     expect(find.textContaining('22003'), findsOneWidget);
     expect(find.textContaining('Stock 10'), findsOneWidget);
+    // Recorded after the row had left the device, so without a name of its own.
+    expect(find.text('Big · opening stock'), findsOneWidget);
     expect(find.textContaining('Cost INR 3.21'), findsOneWidget);
     expect(find.textContaining('Sale: INR 10.00'), findsOneWidget);
     expect(find.textContaining('2 × Big at INR 5.00'), findsOneWidget);

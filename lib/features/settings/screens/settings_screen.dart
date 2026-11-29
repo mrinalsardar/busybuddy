@@ -92,12 +92,12 @@ class SettingsScreen extends ConsumerWidget {
       if (unsent.pictures > 0) countLabel(unsent.pictures, 'product picture'),
     ].join(' and ');
     final warning = [
-      if (lost.isNotEmpty) 'Not uploaded yet: $lost.',
+      if (lost.isNotEmpty)
+        'Not uploaded yet: $lost. Signing out loses this for good. '
+            'Connect to the internet and wait for the upload first.',
       if (unsent.rejected > 0)
-        '${countLabel(unsent.rejected, 'change')} the server did not accept will be deleted.',
-      if (lost.isNotEmpty || unsent.rejected > 0) 'Signing out removes them from this device for good.',
-      if (lost.isNotEmpty) 'Connect to the internet and wait for the upload first.',
-      if (unsent.rejected > 0) 'Review them under Not saved online first.',
+        '${countLabel(unsent.rejected, 'change')} the server did not accept will be deleted. '
+            'Review ${unsent.rejected == 1 ? 'it' : 'them'} under Not saved online first.',
     ].join(' ');
     final confirmed = await showDialog<bool>(
       context: context,

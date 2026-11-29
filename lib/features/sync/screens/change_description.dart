@@ -84,7 +84,8 @@ ChangeDescription describeChange(
     final delta = data['delta'] as int? ?? 0;
     return ChangeDescription('Stock change: ${delta > 0 ? '+' : ''}$delta', [
       [
-        if (o.label != null) o.label!,
+        // A new product's name is known even once its row has left the device.
+        ?o.label ?? _newProductName(data['product_id'], all),
         _movementReasons[data['reason']] ?? '${data['reason']}',
       ].join(' · '),
     ]);
@@ -99,6 +100,13 @@ ChangeDescription describeChange(
         '${_fieldNames[e.key] ?? _sentence(e.key)}: '
             '${e.key.endsWith('_minor') && e.value is int ? money.format(e.value as int) : e.value ?? 'none'}',
   ]);
+}
+
+String? _newProductName(Object? productId, List<UnsentChange> all) {
+  for (final c in all) {
+    if (c.isNewProduct && c.main.rowId == productId) return c.main.data?['name'] as String?;
+  }
+  return null;
 }
 
 String _sentence(String column) {
