@@ -98,6 +98,16 @@ Future<void> insertRow(SqliteWriteContext tx, String table, Map<String, Object?>
   );
 }
 
+/// Writes [row] to [table] as a new row, over any with its id: it uploads as a
+/// whole row either way.
+Future<void> replaceRow(SqliteWriteContext tx, String table, Map<String, Object?> row) async {
+  final cols = row.keys.toList();
+  await tx.execute(
+    'INSERT OR REPLACE INTO $table (${cols.join(', ')}) VALUES (${List.filled(cols.length, '?').join(', ')})',
+    [for (final c in cols) row[c]],
+  );
+}
+
 /// Sets [values] (any `id` key is ignored) on the row of [table] with [id].
 /// Returns 1, or 0 if there is no such row.
 Future<int> updateRow(SqliteWriteContext tx, String table, String id, Map<String, Object?> values) async {
@@ -117,6 +127,11 @@ Future<int> deleteRow(SqliteWriteContext tx, String table, String id) async {
   await tx.execute('DELETE FROM $table WHERE id = ?', [id]);
   return 1;
 }
+
+/// The largest value of the server's 32-bit `integer` columns. The server
+/// rejects a larger one for good. Stock quantities are `bigint` there, but the
+/// app holds them to the same limit, so a variant total cannot overflow.
+const maxCount = 0x7fffffff;
 
 /// Throws [DataValidationException] with [message] unless [ok].
 void check(bool ok, String message) {

@@ -202,6 +202,9 @@ class ProductImageStore {
 
   Future<void> _recordFailure(PowerSyncDatabase db, String op, String path, StorageException e) async {
     debugPrint('Image $op rejected, skipped: $path: ${e.statusCode} ${e.message}');
+    // One record per file, however often it is sent.
+    await db.execute('DELETE FROM upload_error WHERE table_name = ? AND op = ? AND row_id = ?',
+        ['storage.$productImageBucket', op, path]);
     await db.execute(
       'INSERT INTO upload_error (id, table_name, op, row_id, data, code, message, created_at) '
       'VALUES (uuid(), ?, ?, ?, NULL, ?, ?, ?)',

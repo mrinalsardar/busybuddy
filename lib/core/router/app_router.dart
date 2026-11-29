@@ -14,6 +14,7 @@ import '../../features/inventory/screens/product_form_screen.dart';
 import '../../features/sales/screens/pos_screen.dart';
 import '../../features/sales/screens/sale_history_screen.dart';
 import '../../features/settings/screens/settings_screen.dart';
+import '../../features/sync/screens/rejected_screen.dart';
 
 /// Built once. Profile and auth changes re-run [GoRouter.redirect] through
 /// `refreshListenable` instead of rebuilding the router, which would reset
@@ -127,6 +128,20 @@ final routerProvider = Provider<GoRouter>((ref) {
             pageBuilder: (_, _) => const NoTransitionPage(
               child: SettingsScreen(),
             ),
+            routes: [
+              GoRoute(
+                path: 'rejected',
+                builder: (_, _) => const RejectedScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'fix/:id',
+                    builder: (_, state) => ProductFormScreen(
+                      fixProductId: state.pathParameters['id'],
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ],
       ),

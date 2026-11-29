@@ -1,5 +1,8 @@
 import 'package:powersync/powersync.dart';
 
+import 'image_queue.dart';
+import 'rejected_changes.dart';
+
 /// The account that owns the data on this device.
 ///
 /// A forced sign-out keeps local data and the upload queue, so a different
@@ -33,9 +36,22 @@ class LocalOwner {
             'INSERT INTO local_owner (id, user_id, email) VALUES (?, ?, ?)', [_rowId, userId, email]);
       });
 
-  /// True while changes made on this device wait to upload: row changes in
-  /// the PowerSync queue, or product image files in `image_queue`.
+  /// True while the device holds changes that are not saved on the server: row
+  /// changes in the PowerSync queue, product image files in `image_queue`, or
+  /// rejected and waiting changes (see rejected_changes.dart).
   static Future<bool> hasPendingUploads(PowerSyncDatabase db) async =>
       await db.getNextCrudTransaction() != null ||
-      await db.getOptional('SELECT 1 FROM image_queue') != null;
+      await db.getOptional('SELECT 1 FROM image_queue') != null ||
+      (await db.readTransaction(loadUnsentChanges)).isNotEmpty;
+
+  /// How many changes made on this device would be lost with its data: row
+  /// changes in the PowerSync queue, product pictures not yet uploaded, and
+  /// rejected and waiting changes. A picture removal is not counted: losing it
+  /// only leaves an unused file on the server.
+  static Future<({int changes, int pictures, int rejected})> unsentCounts(PowerSyncDatabase db) async {
+    final changes = (await db.getUploadQueueStats()).count;
+    final row = await db.get('SELECT COUNT(*) AS cnt FROM image_queue WHERE op = ?', [imageUpload]);
+    final rejected = (await db.readTransaction(loadUnsentChanges)).length;
+    return (changes: changes, pictures: row['cnt'] as int, rejected: rejected);
+  }
 }

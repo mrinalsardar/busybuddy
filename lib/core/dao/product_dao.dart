@@ -3,6 +3,7 @@ import '../db/base_dao.dart';
 import '../db/data_exceptions.dart';
 import '../db/db_time.dart';
 import '../db/image_queue.dart';
+import '../db/rejected_changes.dart';
 import '../models/product.dart';
 import '../models/product_variant.dart';
 import '../models/stock_movement.dart';
@@ -27,6 +28,7 @@ class ProductDao extends BaseDao<Product> {
     check(item.priceMinor >= 0, 'Price cannot be negative');
     check(item.costPriceMinor >= 0, 'Cost price cannot be negative');
     check(item.lowStockThreshold >= 0, 'Low stock threshold cannot be negative');
+    check(item.lowStockThreshold <= maxCount, 'Low stock threshold cannot be above $maxCount');
   }
 
   /// Inserts a new product; its stockQty becomes an `initial` stock movement.
@@ -165,13 +167,57 @@ class ProductDao extends BaseDao<Product> {
   }) async {
     validate(product);
     final db = await this.db;
+    await db.writeTransaction(
+        (tx) => _save(tx, product, isNew: isNew, variants: variants));
+  }
+
+  /// Saves the corrected [draft] of a rejected new product under the same ids,
+  /// then queues the changes that waited for it, such as its sales, unchanged.
+  /// Throws as [saveWithVariants] does, [RejectedChangeGoneException] if the
+  /// list changed since [draft] was loaded, or [ChangesStillQueuedException].
+  /// Nothing is written then.
+  Future<void> sendFixed(Product product, ProductDraft draft, {List<ProductVariant>? variants}) async {
+    validate(product);
+    final db = await this.db;
     await db.writeTransaction((tx) async {
+      final current = await loadProductDraft(tx, product.id);
+      final shown = {for (final c in draft.replaced) c.id};
+      if (current.replaced.length != shown.length || !current.replaced.every((c) => shown.contains(c.id))) {
+        throw const RejectedChangeGoneException();
+      }
+      await requireNotQueued(tx, current.family);
+      final all = await loadUnsentChanges(tx);
+      final replaced = {for (final c in current.replaced) c.id};
+
+      await _save(tx, product, isNew: true, replace: true, variants: variants);
+      final oldImage = current.product.imagePath;
+      if (oldImage != null && oldImage != product.imagePath) await queueImageDelete(tx, oldImage);
+
+      await forgetChanges(tx, current.replaced);
+      final family = {for (final c in current.family) c.id};
+      final rest = [for (final c in all) if (!replaced.contains(c.id)) c];
+      await requeueChanges(tx, [for (final c in rest) if (family.contains(c.id)) c], rest);
+    });
+  }
+
+  /// [replace] (with [isNew]) writes the rows anew even if this device still
+  /// has them: a rejected product stays until the next sync removes it, and an
+  /// update of it would not create it on the server.
+  Future<void> _save(
+    SqliteWriteContext tx,
+    Product product, {
+    required bool isNew,
+    bool replace = false,
+    List<ProductVariant>? variants,
+  }) async {
       final stored = isNew ? null : await tx.getOptional('SELECT * FROM product WHERE id = ?', [product.id]);
       if (!isNew && stored == null) return;
       final before = stored == null ? null : fromMap(stored);
       await _checkCodes(tx, product, before);
 
-      if (isNew) {
+      if (replace) {
+        await replaceRow(tx, tableName, {...product.toMap(), 'stock_qty': 0});
+      } else if (isNew) {
         await insertRow(tx, tableName, {...product.toMap(), 'stock_qty': 0});
       } else {
         await updateRow(tx, tableName, product.id, product.toMap()..remove('stock_qty'));
@@ -182,9 +228,9 @@ class ProductDao extends BaseDao<Product> {
         if (oldImage != null) await queueImageDelete(tx, oldImage);
       }
 
-      final hadVariants = await hasVariants(tx, product.id);
+      final hadVariants = !replace && await hasVariants(tx, product.id);
       if (variants != null) {
-        await _saveVariants(tx, product, variants);
+        await _saveVariants(tx, product, variants, replace: replace);
       }
       final hasVariantsNow = await hasVariants(tx, product.id);
       if (hasVariantsNow) return;
@@ -208,10 +254,10 @@ class ProductDao extends BaseDao<Product> {
         await recordStockMovement(tx,
             profileId: product.profileId, productId: product.id, delta: delta, reason: reason);
       }
-    });
   }
 
-  Future<void> _saveVariants(SqliteWriteContext tx, Product product, List<ProductVariant> variants) async {
+  Future<void> _saveVariants(SqliteWriteContext tx, Product product, List<ProductVariant> variants,
+      {required bool replace}) async {
     final keepIds = variants.map((v) => v.id).toSet();
     final existing = {
       for (final r in await tx.getAll('SELECT id, stock_qty FROM product_variant WHERE product_id = ?', [product.id]))
@@ -222,8 +268,10 @@ class ProductDao extends BaseDao<Product> {
     }
     for (final v in variants) {
       final variant = v.copyWith(productId: product.id, profileId: product.profileId);
-      final current = existing[variant.id];
-      if (current == null) {
+      final current = replace ? null : existing[variant.id];
+      if (replace) {
+        await replaceRow(tx, 'product_variant', {...variant.toMap(), 'stock_qty': 0});
+      } else if (current == null) {
         await insertRow(tx, 'product_variant', {...variant.toMap(), 'stock_qty': 0});
       } else {
         // The form does not carry created_at, so keep the stored one.

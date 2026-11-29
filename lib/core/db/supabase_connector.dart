@@ -3,11 +3,14 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:powersync/powersync.dart';
+import 'package:sqlite_async/sqlite_async.dart' show SqliteWriteContext;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../images/product_image_store.dart';
+import '../models/product_variant.dart';
 import 'db_time.dart';
 import 'local_owner.dart';
+import 'rejected_changes.dart';
 
 /// Connects the PowerSync database to Supabase: credentials come from the
 /// Supabase session, and [uploadData] drains the local upload queue following
@@ -29,7 +32,10 @@ import 'local_owner.dart';
 /// Network and server errors are rethrown, so PowerSync retries the change
 /// later. A change the server rejects for good (a SQLSTATE the README names,
 /// see [isPermanentError]) would block every later change, sales included, so
-/// it is recorded in the local `upload_error` table and skipped.
+/// it is recorded in the local `upload_error` table and skipped. A later change
+/// that needs a new row the server refused is recorded there too, without being
+/// sent (see rejected_changes.dart): the server would refuse it, or take it and
+/// do nothing.
 ///
 /// The session can end or change while the queue uploads, and a request
 /// without the owner's token is refused as if the change were bad. So every
@@ -57,13 +63,6 @@ class SupabaseConnector extends PowerSyncBackendConnector {
 
   /// PowerSync service endpoint.
   final String powerSyncUrl;
-
-  /// Columns kept on the device but never uploaded, per table.
-  static const _localColumns = {
-    'product': {'stock_qty'},
-    'product_variant': {'stock_qty'},
-    'business_profile': {'google_account_id'},
-  };
 
   @override
   Future<PowerSyncCredentials?> fetchCredentials() async {
@@ -173,27 +172,58 @@ class SupabaseConnector extends PowerSyncBackendConnector {
         continue;
       }
       final items = op.table == 'sale' && op.op == UpdateType.put ? itemsBySale[op.id] ?? const <CrudEntry>[] : null;
+      final unit = [op, ...?items];
+      // A retried transaction records its changes again, if still unsaved.
+      await _forgetRecorded(database, unit);
+      // An edit of device-only columns uploads nothing, so it waits for nothing.
+      final uploadsNothing = op.op == UpdateType.patch && _uploadData(op).isEmpty;
+      if (!uploadsNothing && await _setAsideIfWaiting(database, unit)) continue;
       final token = await _requireOwnerToken(ownerId);
       try {
         await _uploadOp(op, items, 'Bearer $token');
       } on PostgrestException catch (e) {
         if (!isPermanentError(e)) rethrow;
         await _requireOwnerToken(ownerId);
-        await _recordFailure(database, [op, ...?items], e.code, e.message);
+        await database.writeTransaction((tx) => _record(tx, unit, code: e.code, message: e.message));
+        debugPrint('Upload rejected, skipped: ${op.table} ${op.id}: ${e.code} ${e.message}');
       } on _UnsupportedChange catch (e) {
-        await _recordFailure(database, [op], null, e.message);
+        await database.writeTransaction((tx) => _record(tx, [op], message: e.message));
+        debugPrint('Upload not supported, skipped: ${op.table} ${op.id}: ${e.message}');
       }
     }
   }
 
-  /// Sends [op] with [authorization] instead of whatever session the client
-  /// has when the request goes out.
-  Future<void> _uploadOp(CrudEntry op, List<CrudEntry>? saleItems, String authorization) async {
-    final local = _localColumns[op.table] ?? const <String>{};
-    final data = {
+  /// The columns of [op] that upload.
+  static Map<String, dynamic> _uploadData(CrudEntry op) {
+    final local = localColumns[op.table] ?? const <String>{};
+    return {
       for (final e in (op.opData ?? const <String, dynamic>{}).entries)
         if (!local.contains(e.key)) e.key: e.value,
     };
+  }
+
+  Future<void> _forgetRecorded(PowerSyncDatabase database, List<CrudEntry> ops) =>
+      database.writeTransaction((tx) async {
+        for (final op in ops) {
+          await tx.execute('DELETE FROM upload_error WHERE crud_id = ?', [op.clientId]);
+        }
+      });
+
+  /// Records [ops], unsent, if they need a new row the server does not have.
+  Future<bool> _setAsideIfWaiting(PowerSyncDatabase database, List<CrudEntry> ops) =>
+      database.writeTransaction((tx) async {
+        final unsaved = await unsavedRows(tx);
+        if (!ops.any((o) => referencedRows(o.table, o.op.toJson(), o.id, o.opData).any(unsaved.contains))) {
+          return false;
+        }
+        await _record(tx, ops, waiting: true);
+        return true;
+      });
+
+  /// Sends [op] with [authorization] instead of whatever session the client
+  /// has when the request goes out.
+  Future<void> _uploadOp(CrudEntry op, List<CrudEntry>? saleItems, String authorization) async {
+    final data = _uploadData(op);
     final row = {...data, 'id': op.id};
 
     switch ((op.table, op.op)) {
@@ -229,18 +259,67 @@ class SupabaseConnector extends PowerSyncBackendConnector {
     }
   }
 
-  Future<void> _recordFailure(PowerSyncDatabase database, List<CrudEntry> ops, String? code, String message) async {
-    debugPrint('Upload rejected, skipped: ${ops.first.table} ${ops.first.id}: $code $message');
+  /// Tables whose rows have a name.
+  static const _namedTables = {'business_profile', 'product', 'customer', 'supplier'};
+
+  /// The name to show for [op]'s row: its own, a stock change's product's, or
+  /// a variant's (see [_variantLabel]). A change sent again carries its earlier
+  /// label as metadata, for when the rows no longer tell.
+  Future<String?> _label(SqliteWriteContext tx, CrudEntry op) async {
+    if (op.table == 'product_variant') return _variantLabel(tx, op);
+    final productId = op.opData?['product_id'];
+    final (table, id) = op.table == 'stock_movement' && productId != null
+        ? ('product', productId as String)
+        : (op.table, op.id);
+    return (_namedTables.contains(table) ? await _name(tx, table, id) : null) ?? op.metadata;
+  }
+
+  Future<String?> _name(SqliteWriteContext tx, String table, String id) async =>
+      (await tx.getOptional('SELECT name FROM $table WHERE id = ?', [id]))?['name'] as String?;
+
+  /// The product's name with the variant's size and colour, as far as they are
+  /// known. A removed variant has left its table, so the queued change tells
+  /// what it was.
+  Future<String?> _variantLabel(SqliteWriteContext tx, CrudEntry op) async {
+    final row = await tx.getOptional('SELECT product_id, size, color FROM product_variant WHERE id = ?', [op.id]);
+    final Map<String, dynamic> variant = row ?? {...?op.previousValues, ...?op.opData};
+    final productId = variant['product_id'] as String?;
+    final product = productId == null ? null : await _name(tx, 'product', productId);
+    final sizeAndColor = ProductVariant(
+      id: op.id,
+      productId: productId ?? '',
+      profileId: '',
+      size: variant['size'] as String?,
+      color: variant['color'] as String?,
+    ).displayName;
+    final parts = [?product, if (sizeAndColor.isNotEmpty) sizeAndColor];
+    final label = parts.isEmpty ? null : parts.join(', ');
+    final full = product != null && (row != null || op.previousValues != null || op.op == UpdateType.put);
+    return full ? label : op.metadata ?? label;
+  }
+
+  Future<void> _record(SqliteWriteContext tx, List<CrudEntry> ops,
+      {String? code, String? message, bool waiting = false}) async {
     final now = toDbTime(DateTime.now());
-    await database.writeTransaction((tx) async {
-      for (final op in ops) {
-        await tx.execute(
-          'INSERT INTO upload_error (id, table_name, op, row_id, data, code, message, created_at) '
-          'VALUES (uuid(), ?, ?, ?, ?, ?, ?, ?)',
-          [op.table, op.op.toJson(), op.id, jsonEncode(op.opData), code, message, now],
-        );
-      }
-    });
+    for (final op in ops) {
+      final label = await _label(tx, op);
+      await tx.execute(
+        'INSERT INTO upload_error (id, table_name, op, row_id, data, code, message, created_at, '
+        'crud_id, waiting, label) VALUES (uuid(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          op.table,
+          op.op.toJson(),
+          op.id,
+          op.opData == null ? null : jsonEncode(op.opData),
+          code,
+          message,
+          now,
+          op.clientId,
+          waiting ? 1 : 0,
+          label,
+        ],
+      );
+    }
   }
 
   /// Whether the server rejected a change for good, so retrying cannot help.

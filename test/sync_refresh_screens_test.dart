@@ -152,6 +152,41 @@ void main() {
     expect(_text(tester, 'Search products…'), 'Item');
   });
 
+  _screenTest('the product form rejects counts the server cannot store', (tester) async {
+    await _pump(tester, const ProductFormScreen());
+    await tester.enterText(_fieldWith('Product Name'), 'Big');
+    await tester.enterText(_fieldWith('Suggested Price'), '1');
+    await tester.enterText(_fieldWith('Quantity'), '2147483648');
+    await tester.enterText(_fieldWith('Low Stock Alert'), '3000000000');
+
+    await tester.ensureVisible(find.text('Save Product'));
+    await tester.pump();
+    await tester.tap(find.text('Save Product'));
+    await _settle(tester);
+
+    expect(find.text('At most 2147483647'), findsNWidgets(2));
+    expect(await _db(tester, () => ProductDao().getByProfile('shop-1')), isEmpty);
+  });
+
+  _screenTest('the product form rejects a variant quantity the server cannot store', (tester) async {
+    await _pump(tester, const ProductFormScreen());
+    await tester.enterText(_fieldWith('Product Name'), 'Big');
+    await tester.enterText(_fieldWith('Suggested Price'), '1');
+    await tester.ensureVisible(find.text('Add'));
+    await tester.pump();
+    await tester.tap(find.text('Add'));
+    await tester.pump();
+    await tester.enterText(_fieldWith('Qty'), '9999999999999999999');
+
+    await tester.ensureVisible(find.text('Save Product'));
+    await tester.pump();
+    await tester.tap(find.text('Save Product'));
+    await _settle(tester);
+
+    expect(find.text('At most 2147483647'), findsOneWidget);
+    expect(await _db(tester, () => ProductDao().getByProfile('shop-1')), isEmpty);
+  });
+
   _screenTest('an open edit form takes synced changes into untouched fields only', (tester) async {
     await addProduct(tester, 'p1', 'Old name');
     await _pump(tester, const ProductFormScreen(productId: 'p1'));
