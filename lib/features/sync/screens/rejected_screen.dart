@@ -190,6 +190,11 @@ class _RejectedScreenState extends ConsumerState<RejectedScreen> {
               padding: const EdgeInsets.only(top: 12, left: 16),
               child: _change(c, all, showCost),
             ),
+          if (card.soldBeforeSizesRemoved) ...[
+            const SizedBox(height: 12),
+            Text(fixUnavailableReason,
+                style: TextStyle(fontSize: 13, color: context.colors.warning)),
+          ],
           const SizedBox(height: 8),
           Wrap(
             alignment: WrapAlignment.end,

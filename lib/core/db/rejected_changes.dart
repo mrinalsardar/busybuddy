@@ -129,16 +129,26 @@ class UnsentChange {
 /// One problem for the user: a change that depends on no other unsaved one,
 /// with the changes that depend on it.
 class RejectedCard {
-  RejectedCard(this.root);
+  RejectedCard(this.root, this._all);
 
   final UnsentChange root;
   final List<UnsentChange> dependents = [];
 
+  /// Every unsaved change.
+  final List<UnsentChange> _all;
+
+  /// See [ProductDraft.soldBeforeSizesRemoved].
+  bool get soldBeforeSizesRemoved =>
+      isRejectedProduct && productDraft(root.main.rowId, _all).soldBeforeSizesRemoved;
+
   String get id => root.id;
   List<UnsentChange> get changes => [root, ...dependents];
 
+  /// Whether the root is a rejected new product.
+  bool get isRejectedProduct => root.isNewProduct && !root.waiting;
+
   /// Only a rejected new product can be corrected and sent.
-  bool get canFix => root.isNewProduct && !root.waiting;
+  bool get canFix => isRejectedProduct && !soldBeforeSizesRemoved;
 }
 
 int _byAge(UnsentChange a, UnsentChange b) {
@@ -181,7 +191,7 @@ List<RejectedCard> buildCards(List<UnsentChange> changes) {
 
   final cards = <UnsentChange, RejectedCard>{
     for (final c in changes)
-      if (parentOf(c) == null) c: RejectedCard(c),
+      if (parentOf(c) == null) c: RejectedCard(c, changes),
   };
   for (final c in changes) {
     if (cards.containsKey(c)) continue;
@@ -334,9 +344,18 @@ Future<void> deleteRejected(PowerSyncDatabase db, String cardId, Set<String> sho
 RejectedCard _cardById(List<UnsentChange> all, String cardId) =>
     buildCards(all).firstWhere((c) => c.id == cardId, orElse: () => throw const RejectedChangeGoneException());
 
+const fixUnavailableReason = 'Fix and send is not available: this product was sold before its sizes '
+    'were removed, so its stock would come out wrong.';
+
+/// The product's draft cannot be sent: see [ProductDraft.soldBeforeSizesRemoved].
+class FixUnavailableException extends DataException {
+  const FixUnavailableException() : super(fixUnavailableReason);
+}
+
 /// A rejected new product as the user last left it, to correct and send.
 class ProductDraft {
-  ProductDraft._(this.product, this.variants, this.replaced, this.family);
+  ProductDraft._(this.product, this.variants, this.replaced, this.family,
+      {required this.soldBeforeSizesRemoved});
 
   /// With the later edits, and the stock its waiting stock changes add up to.
   /// Sales are not subtracted: they are sent after the product.
@@ -351,10 +370,19 @@ class ProductDraft {
   final List<UnsentChange> family;
 
   bool get hasWaitingSales => family.any((c) => c.isNewSale);
+
+  /// A waiting sale is older than a removal of all the product's sizes, so
+  /// [product]'s stock must not be shown or sent.
+  final bool soldBeforeSizesRemoved;
 }
 
-Future<ProductDraft> loadProductDraft(SqliteReadContext ctx, String productId) async =>
-    productDraft(productId, await loadUnsentChanges(ctx));
+/// The [productDraft] to correct and send. Throws [FixUnavailableException] if
+/// it cannot be.
+Future<ProductDraft> loadProductDraft(SqliteReadContext ctx, String productId) async {
+  final draft = productDraft(productId, await loadUnsentChanges(ctx));
+  if (draft.soldBeforeSizesRemoved) throw const FixUnavailableException();
+  return draft;
+}
 
 /// The draft of the rejected new product [productId] among [all] unsaved
 /// changes. Throws [RejectedChangeGoneException] if it is not one of them.
@@ -368,9 +396,12 @@ ProductDraft productDraft(String productId, List<UnsentChange> all) {
   final variantIds = <String>{};
   final variantStock = <String, int>{};
   var plainStock = 0;
+  var sold = false;
+  var soldBeforeSizesRemoved = false;
   final replaced = [root];
   for (final c in family) {
     if (identical(c, root)) continue;
+    sold = sold || c.isNewSale;
     final o = c.main;
     if (o.table == 'product' && o.rowId == productId) {
       row.addAll(o.data ?? const {});
@@ -385,6 +416,7 @@ ProductDraft productDraft(String productId, List<UnsentChange> all) {
         (variants[o.rowId] ??= {'id': o.rowId}).addAll(o.data ?? const {});
       }
       if (had != variants.isNotEmpty) plainStock = 0;
+      if (had && variants.isEmpty && sold) soldBeforeSizesRemoved = true;
     } else if (o.table == 'stock_movement' && o.data?['product_id'] == productId) {
       final delta = o.data!['delta'] as int;
       final variantId = o.data!['variant_id'] as String?;
@@ -403,5 +435,6 @@ ProductDraft productDraft(String productId, List<UnsentChange> all) {
     for (final v in variants.values) ProductVariant.fromMap({...v, 'stock_qty': variantStock[v['id']] ?? 0}),
   ];
   final stock = variantList.isEmpty ? plainStock : variantList.fold(0, (sum, v) => sum + v.stockQty);
-  return ProductDraft._(Product.fromMap({...row, 'stock_qty': stock}), variantList, replaced, family);
+  return ProductDraft._(Product.fromMap({...row, 'stock_qty': stock}), variantList, replaced, family,
+      soldBeforeSizesRemoved: soldBeforeSizesRemoved);
 }

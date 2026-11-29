@@ -378,6 +378,112 @@ void main() {
       expect(await cards(), isEmpty);
     });
 
+    group('a product sold before its sizes were removed', () {
+      Future<void> removeSizes(int stock) => UncheckedProductDao()
+          .saveWithVariants(shoe.copyWith(stockQty: stock), isNew: false, variants: const []);
+
+      /// Sizes with 10 in stock, 4 sold, then no sizes and a count of 6.
+      Future<void> newProductWithSizes() async {
+        await UncheckedProductDao()
+            .saveWithVariants(shoe, isNew: true, variants: [v42.copyWith(stockQty: 10)]);
+        await sell(shoe, saleId: 's1', variantId: v42.id, qty: 4);
+        await removeSizes(6);
+      }
+
+      /// No sizes and 10 in stock, 4 sold, then sizes, then none and a count of 6.
+      Future<void> plainProductThatGainedAndLostSizes() async {
+        await UncheckedProductDao().insert(shoe.copyWith(stockQty: 10));
+        await sell(shoe, saleId: 's1', qty: 4);
+        await UncheckedProductDao()
+            .saveWithVariants(shoe, isNew: false, variants: [v42.copyWith(stockQty: 6)]);
+        await removeSizes(6);
+      }
+
+      setUp(() => refused = {shoe.id});
+
+      for (final (name, sequence) in [
+        ('a new product with sizes', newProductWithSizes),
+        ('a plain product that gained and lost sizes', plainProductThatGainedAndLostSizes),
+      ]) {
+        test('cannot be fixed: $name', () async {
+          await sequence();
+          await upload();
+
+          final card = (await cards()).single;
+          expect(card.canFix, isFalse);
+          expect(card.soldBeforeSizesRemoved, isTrue);
+          await expectLater(draft(shoe.id), throwsA(isA<FixUnavailableException>()));
+          final all = await (await database()).readTransaction(loadUnsentChanges);
+          final description = describeChange(card.root, all, money: MoneyFormat.fallback, showCost: false);
+          expect(description.details, ['Price INR 5.00', 'Low stock alert 3000000000']);
+        });
+      }
+
+      test('is sent again in the original order, also after another refusal', () async {
+        await newProductWithSizes();
+        await upload();
+        await sendAgain((await cards()).single);
+        await upload();
+        expect((await cards()).single.canFix, isFalse);
+        refused = {};
+        server.sent.clear();
+
+        await sendAgain((await cards()).single);
+        await upload();
+
+        // The sale comes before the removal, so the count of 6 is what is left.
+        final sent = [
+          for (final s in server.sent)
+            if (s.path == 'stock_movement')
+              '${(s.body as Map)['reason']} ${(s.body as Map)['delta']}'
+            else if (s.path != 'sale_item')
+              '${s.method} ${s.path}'
+        ];
+        expect(sent.where((s) => s != 'PATCH product'), [
+          'POST product',
+          'POST product_variant',
+          'initial 10',
+          'POST rpc/record_sale',
+          'DELETE product_variant',
+          'conversion 6',
+        ]);
+      });
+
+      test('can be fixed when the sale came after the sizes were removed', () async {
+        await UncheckedProductDao().saveWithVariants(shoe, isNew: true, variants: [v42]);
+        await removeSizes(6);
+        await sell(shoe, saleId: 's1', qty: 4);
+        await upload();
+        expect((await cards()).single.canFix, isTrue);
+        refused = {};
+        server.sent.clear();
+        final d = await draft(shoe.id);
+        expect(d.product.stockQty, 6);
+
+        await ProductDao().sendFixed(d.product.copyWith(lowStockThreshold: 3), d);
+        await upload();
+
+        expect(movements(), ['shoe initial 6']);
+        expect(sales().single['sale']['id'], 's1');
+      });
+
+      test('is refused at send time if the sizes were removed while it was being fixed', () async {
+        await UncheckedProductDao().saveWithVariants(shoe, isNew: true, variants: [v42]);
+        await sell(shoe, saleId: 's1', variantId: v42.id);
+        await upload();
+        final d = await draft(shoe.id);
+        await removeSizes(4);
+        await upload();
+        final held = (await cards()).single.changes.length;
+
+        await expectLater(ProductDao().sendFixed(d.product.copyWith(lowStockThreshold: 3), d, variants: d.variants),
+            throwsA(isA<FixUnavailableException>()));
+
+        expect(await queueEmpty(), isTrue);
+        expect((await cards()).single.changes, hasLength(held));
+      });
+    });
+
     test('writes nothing if the list changed since the draft was loaded', () async {
       await UncheckedProductDao().insert(big);
       await upload();

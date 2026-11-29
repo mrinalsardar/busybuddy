@@ -293,6 +293,38 @@ void main() {
     }
   });
 
+  screenTest('a product sold before its sizes were removed says why it cannot be fixed', (tester) async {
+    await tester.runAsync(() async {
+      await _recordRejectedProduct();
+      final db = await DatabaseHelper().database;
+      // Sizes added before the sale, and removed after it.
+      for (final (order, op, data) in [
+        (2, 'PUT', '{"profile_id":"shop-1","product_id":"big","size":"42"}'),
+        (5, 'DELETE', null),
+      ]) {
+        await db.execute(
+            'INSERT INTO upload_error (id, table_name, op, row_id, data, created_at, crud_id, waiting) '
+            "VALUES (?, 'product_variant', ?, 'v42', ?, '2026-11-01T09:30:00.000Z', ?, 1)",
+            ['v$order', op, data, order]);
+      }
+    });
+    await pumpApp(tester);
+    await tap(tester, find.text('Review'));
+
+    expect(find.textContaining('sold before its sizes were removed'), findsOneWidget);
+    expect(find.text('Fix and send'), findsNothing);
+    expect(find.textContaining('Stock 10'), findsNothing);
+    expect(find.text('Send again'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+
+    // Opened from elsewhere, the form turns back with the reason.
+    GoRouter.of(tester.element(find.byType(Scaffold).first)).go('/settings/rejected/fix/big');
+    await _settle(tester, turns: 30);
+
+    expect(find.text('Fix Product'), findsNothing);
+    expect(find.text('Send again'), findsOneWidget);
+  });
+
   screenTest('fix and send opens the form with the refused values and saves the same product', (tester) async {
     await tester.runAsync(_recordRejectedProduct);
     await pumpApp(tester);

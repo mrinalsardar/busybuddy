@@ -89,7 +89,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
     try {
       draft = await (await DatabaseHelper().database)
           .readTransaction((tx) => loadProductDraft(tx, widget.fixProductId!));
-    } on RejectedChangeGoneException catch (e) {
+    } on DataException catch (e) {
       if (!mounted) return;
       _showError(e.message);
       context.go(_listRoute);

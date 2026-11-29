@@ -58,13 +58,18 @@ ChangeDescription describeChange(
     final draft = productDraft(o.rowId, all);
     final p = draft.product;
     final beforeSales = draft.hasWaitingSales ? ' before waiting sales' : '';
+    final showStock = !draft.soldBeforeSizesRemoved;
     return ChangeDescription('New product: ${p.name}', [
-      'Price ${money.format(p.priceMinor)} · Stock ${p.stockQty}$beforeSales',
+      [
+        'Price ${money.format(p.priceMinor)}',
+        if (showStock) 'Stock ${p.stockQty}$beforeSales',
+      ].join(' · '),
       if (showCost && p.costPriceMinor > 0) 'Cost ${money.format(p.costPriceMinor)}',
       if (p.sku != null) 'SKU ${p.sku}',
       if (p.barcode != null) 'Barcode ${p.barcode}',
       'Low stock alert ${p.lowStockThreshold}',
-      for (final v in draft.variants) 'Variant ${v.displayName}: stock ${v.stockQty}$beforeSales',
+      for (final v in draft.variants)
+        'Variant ${v.displayName}${showStock ? ': stock ${v.stockQty}$beforeSales' : ''}',
     ]);
   }
 
