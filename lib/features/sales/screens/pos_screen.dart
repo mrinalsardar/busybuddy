@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/dao/product_dao.dart' show ShopStock;
@@ -82,31 +84,65 @@ class _ProductPicker extends ConsumerWidget {
             ),
           );
         }
-        return GridView.builder(
-          padding: const EdgeInsets.all(12),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 0.78,
-          ),
-          itemCount: products.length,
-          itemBuilder: (_, i) {
-            final p = products[i];
-            return _ProductTile(
-              name: p.name,
-              imagePath: p.imagePath,
-              priceMinor: p.priceMinor,
-              // A variant total of 0 or less can hide a variant in stock.
-              canSell: allowOversell || (variantStock[p.id] ?? p.stockQty > 0),
-              money: money,
-              onTap: () => _addToCart(context, ref, p),
+        return LayoutBuilder(
+          // The tiles keep using the picker's context, which outlives the grid.
+          builder: (_, constraints) {
+            const padding = 12.0, spacing = 10.0;
+            double widthOf(int columns) =>
+                (constraints.maxWidth - 2 * padding - (columns - 1) * spacing) /
+                columns;
+            // Two columns when large text makes three too narrow.
+            final columns =
+                widthOf(3) < _grownWithText(context, 90, fontSize: 12) ? 2 : 3;
+            return GridView.builder(
+              padding: const EdgeInsets.all(padding),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                mainAxisSpacing: spacing,
+                crossAxisSpacing: spacing,
+                mainAxisExtent: math.max(
+                    widthOf(columns) / 0.78, _ProductTile.contentHeight(context)),
+              ),
+              itemCount: products.length,
+              itemBuilder: (_, i) {
+                final p = products[i];
+                return _ProductTile(
+                  name: p.name,
+                  imagePath: p.imagePath,
+                  priceMinor: p.priceMinor,
+                  // A variant total of 0 or less can hide a variant in stock.
+                  canSell: allowOversell || (variantStock[p.id] ?? p.stockQty > 0),
+                  money: money,
+                  onTap: () => _addToCart(context, ref, p),
+                );
+              },
             );
           },
         );
       },
     );
   }
+}
+
+/// [width] grown as much as text of [fontSize] is. Scaling [width] itself
+/// would not do: Android scales large sizes much less than text sizes.
+double _grownWithText(BuildContext context, double width,
+        {required double fontSize}) =>
+    width * MediaQuery.textScalerOf(context).scale(fontSize) / fontSize;
+
+/// The size [text] takes unwrapped, as a [Text] here would lay it out.
+Size _textSize(BuildContext context, String text, TextStyle style,
+    {int maxLines = 1}) {
+  final painter = TextPainter(
+    text: TextSpan(
+        text: text, style: DefaultTextStyle.of(context).style.merge(style)),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: maxLines,
+  )..layout();
+  final size = painter.size;
+  painter.dispose();
+  return size;
 }
 
 /// For each product with variants, by id: whether any of them is in stock.
@@ -218,6 +254,19 @@ class _ProductTile extends StatelessWidget {
     required this.onTap,
   });
 
+  static const _nameStyle =
+      TextStyle(fontSize: 12, fontWeight: FontWeight.w600);
+  static const _priceStyle =
+      TextStyle(fontSize: 13, fontWeight: FontWeight.w700);
+
+  /// Height of a tile with a two-line name.
+  static double contentHeight(BuildContext context) =>
+      10 + 48 + 8 +
+      _textSize(context, 'A\nA', _nameStyle, maxLines: 2).height +
+      4 +
+      _textSize(context, '0', _priceStyle).height +
+      10;
+
   @override
   Widget build(BuildContext context) {
     return Material(
@@ -241,18 +290,16 @@ class _ProductTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(name,
-                    style: TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w600,
-                        color: context.colors.textPrimary),
+                    style: _nameStyle.copyWith(color: context.colors.textPrimary),
                     maxLines: 2,
                     textAlign: TextAlign.center,
                     overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 4),
-                Text(money.format(priceMinor),
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: context.colors.accent)),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(money.format(priceMinor),
+                      style: _priceStyle.copyWith(color: context.colors.accent)),
+                ),
               ],
             ),
           ),
@@ -310,110 +357,19 @@ class _CartPanel extends ConsumerWidget {
                   itemCount: cart.items.length,
                   separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (_, i) {
-                    final ci = cart.items[i];
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                InkWell(
-                                  onTap: () => _editPrice(context, cart, ci, money),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(ci.displayName,
-                                          style: TextStyle(
-                                              fontWeight: FontWeight.w400,
-                                              fontSize: 13, color: context.colors.textPrimary),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis),
-                                      Row(
-                                        children: [
-                                          Flexible(child: Text('@ ${money.format(ci.unitPriceMinor)}',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                  fontWeight: FontWeight.w400,
-                                                  fontSize: 11,
-                                                  color: context.colors.textSecondary))),
-                                          const SizedBox(width: 4),
-                                          Icon(Icons.edit_outlined,
-                                              size: 12, color: context.colors.textSecondary),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (ci.unavailable)
-                                  Text('No longer available',
-                                      style: TextStyle(
-                                          fontSize: 12, fontWeight: FontWeight.w600,
-                                          color: context.colors.error)),
-                                if (ci.changedPriceMinor case final price?)
-                                  _PriceNotice(
-                                    text: 'Price is now ${money.format(price)}',
-                                    onTap: () => cart.updatePrice(ci.cartKey, price,
-                                        suggestedMinor: price),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          // Qty stepper
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _StepperBtn(
-                                icon: Icons.remove,
-                                onTap: () => cart.updateQty(ci.cartKey, ci.qty - 1),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 10),
-                                child: Text('${ci.qty}',
-                                    style: TextStyle(
-                                        fontSize: 14, fontWeight: FontWeight.w700,
-                                        color: context.colors.textPrimary)),
-                              ),
-                              _StepperBtn(
-                                icon: Icons.add,
-                                onTap: () {
-                                  if (!cart.updateQty(ci.cartKey, ci.qty + 1)) {
-                                    _showMessage(
-                                        context,
-                                        ci.unavailable
-                                            ? '${ci.displayName} is no longer available'
-                                            : 'Only ${ci.available} in stock');
-                                  }
-                                },
-                              ),
-                            ],
-                          ),
-                          const SizedBox(width: 12),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(minWidth: 70),
-                            child: Text(
-                              money.format(ci.lineTotalMinor),
-                              textAlign: TextAlign.end,
-                              maxLines: 1,
-                              softWrap: false,
-                              style: TextStyle(
-                                  fontSize: 14, fontWeight: FontWeight.w700,
-                                  color: context.colors.textPrimary),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
+                    return _CartLine(item: cart.items[i], money: money);
                   },
                 ),
               ),
               const SizedBox(height: 8),
               const Divider(),
               // Total + checkout
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              // The buttons move below the total when both don't fit.
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                spacing: 8,
+                overflowSpacing: 8,
+                overflowAlignment: OverflowBarAlignment.end,
                 children: [
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -422,13 +378,18 @@ class _CartPanel extends ConsumerWidget {
                           style: TextStyle(
                               fontWeight: FontWeight.w400,
                               fontSize: 12, color: context.colors.textSecondary)),
-                      Text(money.format(cart.totalMinor),
-                          style: TextStyle(
-                              fontSize: 22, fontWeight: FontWeight.w800,
-                              color: context.colors.textPrimary)),
+                      // Shrinks rather than cut an amount too wide to fit.
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(money.format(cart.totalMinor),
+                            style: TextStyle(
+                                fontSize: 22, fontWeight: FontWeight.w800,
+                                color: context.colors.textPrimary)),
+                      ),
                     ],
                   ),
                   Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       // Clear cart
                       IconButton(
@@ -438,41 +399,44 @@ class _CartPanel extends ConsumerWidget {
                       ),
                       const SizedBox(width: 8),
                       // Checkout
-                      SizedBox(
-                        height: 48,
-                        child: ElevatedButton.icon(
-                          onPressed: cart.items.isEmpty || cart.isCheckingOut
-                              ? null
-                              : () async {
-                                  try {
-                                    await ref.read(checkoutProvider)();
-                                  } catch (e) {
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text('Sale not recorded: $e'),
-                                          backgroundColor: context.colors.error,
-                                        ),
-                                      );
-                                    }
-                                    return;
-                                  }
+                      ElevatedButton.icon(
+                        // Grows with large text.
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size(64, 48),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 24, vertical: 8),
+                        ),
+                        onPressed: cart.items.isEmpty || cart.isCheckingOut
+                            ? null
+                            : () async {
+                                try {
+                                  await ref.read(checkoutProvider)();
+                                } catch (e) {
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
-                                        content: Text('Sale recorded!',
-                                            style: TextStyle(fontWeight: FontWeight.w400)),
-                                        backgroundColor: context.colors.success,
-                                        behavior: SnackBarBehavior.floating,
-                                        shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(10)),
+                                        content: Text('Sale not recorded: $e'),
+                                        backgroundColor: context.colors.error,
                                       ),
                                     );
                                   }
-                                },
-                          icon: const Icon(Icons.check_circle_outline_rounded, size: 20),
-                          label: const Text('Charge'),
-                        ),
+                                  return;
+                                }
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Sale recorded!',
+                                          style: TextStyle(fontWeight: FontWeight.w400)),
+                                      backgroundColor: context.colors.success,
+                                      behavior: SnackBarBehavior.floating,
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                  );
+                                }
+                              },
+                        icon: const Icon(Icons.check_circle_outline_rounded, size: 20),
+                        label: const Text('Charge'),
                       ),
                     ],
                   ),
@@ -481,6 +445,153 @@ class _CartPanel extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// One cart line, on one row when the name keeps enough room beside the
+/// quantity and line total, else with those below the name.
+class _CartLine extends ConsumerWidget {
+  final CartItem item;
+  final MoneyFormat money;
+  const _CartLine({required this.item, required this.money});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cart = ref.watch(cartProvider);
+    final ci = item;
+
+    Widget name({required int nameLines}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          onTap: () => _editPrice(context, cart, ci, money),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(ci.displayName,
+                  style: TextStyle(
+                      fontWeight: FontWeight.w400,
+                      fontSize: 13, color: context.colors.textPrimary),
+                  maxLines: nameLines,
+                  overflow: TextOverflow.ellipsis),
+              Row(
+                children: [
+                  Flexible(child: Text('@ ${money.format(ci.unitPriceMinor)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w400,
+                          fontSize: 11,
+                          color: context.colors.textSecondary))),
+                  const SizedBox(width: 4),
+                  Icon(Icons.edit_outlined,
+                      size: 12, color: context.colors.textSecondary),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (ci.unavailable)
+          Text('No longer available',
+              style: TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w600,
+                  color: context.colors.error)),
+        if (ci.changedPriceMinor case final price?)
+          _PriceNotice(
+            text: 'Price is now ${money.format(price)}',
+            onTap: () => cart.updatePrice(ci.cartKey, price,
+                suggestedMinor: price),
+          ),
+      ],
+    );
+
+    final stepper = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _StepperBtn(
+          icon: Icons.remove,
+          onTap: () => cart.updateQty(ci.cartKey, ci.qty - 1),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Text('${ci.qty}',
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700,
+                  color: context.colors.textPrimary)),
+        ),
+        _StepperBtn(
+          icon: Icons.add,
+          onTap: () {
+            if (!cart.updateQty(ci.cartKey, ci.qty + 1)) {
+              _showMessage(
+                  context,
+                  ci.unavailable
+                      ? '${ci.displayName} is no longer available'
+                      : 'Only ${ci.available} in stock');
+            }
+          },
+        ),
+      ],
+    );
+
+    const totalStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w700);
+    final total = Text(
+      money.format(ci.lineTotalMinor),
+      textAlign: TextAlign.end,
+      maxLines: 1,
+      softWrap: false,
+      style: totalStyle.copyWith(color: context.colors.textPrimary),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Two 28 buttons and the quantity with 10 on each side.
+          final stepperWidth = 76 +
+              _textSize(context, '${ci.qty}',
+                      const TextStyle(fontSize: 14, fontWeight: FontWeight.w700))
+                  .width;
+          final totalWidth = math.max(70.0,
+              _textSize(context, money.format(ci.lineTotalMinor), totalStyle).width);
+          final nameWidth =
+              constraints.maxWidth - stepperWidth - 12 - totalWidth;
+          if (nameWidth >= _grownWithText(context, 120, fontSize: 13)) {
+            return Row(
+              children: [
+                Expanded(child: name(nameLines: 1)),
+                stepper,
+                const SizedBox(width: 12),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 70),
+                  child: total,
+                ),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              name(nameLines: 2),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  stepper,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: total,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
   }
