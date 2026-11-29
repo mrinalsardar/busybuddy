@@ -25,8 +25,10 @@ class Req {
   final String method;
   final String path;
   final Uint8List body;
+  final String? authorization;
   Req(http.Request r)
       : method = r.method,
+        authorization = r.headers['Authorization'] ?? r.headers['authorization'],
         path = r.url.path,
         body = r.bodyBytes;
 
@@ -90,6 +92,8 @@ void main() {
 
   late Backend backend;
   late ProductImageStore store;
+
+  Future<String?> token() async => backend.client.auth.currentSession?.accessToken;
 
   Future<List<Map<String, Object?>>> queue() async => [
         for (final r in await (await DatabaseHelper().database).getAll('SELECT op, path FROM image_queue ORDER BY op, path'))
@@ -248,7 +252,7 @@ void main() {
       setUp(() async {
         path = await store.save(profile.id, product.id, bytes('jpeg'));
         await ProductDao().saveWithVariants(product.copyWith(imagePath: path), isNew: true);
-        upload = () async => store.uploadPending(await DatabaseHelper().database);
+        upload = () async => store.uploadPending(await DatabaseHelper().database, token);
       });
 
       test('sends the file to the shop folder and leaves the queue', () async {
@@ -363,7 +367,7 @@ void main() {
       await ProductDao().saveWithVariants(product.copyWith(imagePath: path), isNew: true);
       await ProductDao().archive(product.id);
 
-      await store.deletePending(await DatabaseHelper().database);
+      await store.deletePending(await DatabaseHelper().database, token);
 
       final remove = backend.storage.single;
       expect(remove.method, 'DELETE');
@@ -378,7 +382,7 @@ void main() {
       await ProductDao().archive(product.id);
       backend.offline = true;
 
-      await store.deletePending(await DatabaseHelper().database);
+      await store.deletePending(await DatabaseHelper().database, token);
 
       expect(await queue(), [
         {'op': 'delete', 'path': path}
@@ -437,6 +441,72 @@ void main() {
     expect(await queue(), [
       {'op': 'upload', 'path': path}
     ]);
+  });
+
+  group('the session is lost while the pictures move', () {
+    late SupabaseConnector connector;
+    late String owner;
+
+    /// Refuses uploads without the owner's token, as the Storage policy does,
+    /// and signs out while the first picture request is answered. A removal
+    /// without it succeeds and removes nothing.
+    void signOutDuringFirst(String method) {
+      var signedOut = false;
+      backend.message = 'new row violates row-level security policy';
+      backend.reply = (r) {
+        if (!r.isStorage) return null;
+        if (r.authorization != owner && r.method == 'POST') return 403;
+        if (!signedOut && r.method == method) {
+          signedOut = true;
+          unawaited(backend.client.auth.signOut());
+        }
+        return null;
+      };
+    }
+
+    Future<List<String>> addTwoImages() async {
+      final paths = <String>[];
+      for (final id in ['product-1', 'product-2']) {
+        final path = await store.save(profile.id, id, bytes('jpeg'));
+        await ProductDao().saveWithVariants(
+            Product(id: id, profileId: profile.id, name: id, imagePath: path), isNew: true);
+        paths.add(path);
+      }
+      return paths;
+    }
+
+    setUp(() {
+      connector = SupabaseConnector(backend.client,
+          powerSyncUrl: 'http://powersync.test', images: store, imageRetryDelay: const Duration(hours: 1));
+      owner = 'Bearer ${backend.client.auth.currentSession!.accessToken}';
+    });
+
+    test('the remaining pictures stay queued for upload', () async {
+      final paths = await addTwoImages();
+      signOutDuringFirst('POST');
+
+      await connector.uploadData(await DatabaseHelper().database);
+
+      expect((await queue()).map((r) => r['path']), hasLength(1));
+      expect(paths, contains((await queue()).single['path']));
+      expect(await (await DatabaseHelper().database).getAll('SELECT * FROM upload_error'), isEmpty);
+      expect(backend.storage.map((r) => r.authorization).toSet(), {owner});
+    });
+
+    test('the remaining removals stay queued', () async {
+      await addTwoImages();
+      final db = await DatabaseHelper().database;
+      await connector.uploadData(db);
+      await ProductDao().archive('product-1');
+      await ProductDao().archive('product-2');
+      backend.requests.clear();
+      signOutDuringFirst('DELETE');
+
+      await connector.uploadData(db);
+
+      expect((await queue()).map((r) => r['op']), ['delete']);
+      expect(backend.storage.map((r) => r.authorization).toSet(), {owner});
+    });
   });
 
   group('retrying the images', () {
