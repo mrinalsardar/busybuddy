@@ -1,5 +1,7 @@
 import 'package:powersync/powersync.dart';
 
+import 'image_queue.dart';
+
 /// The account that owns the data on this device.
 ///
 /// A forced sign-out keeps local data and the upload queue, so a different
@@ -38,4 +40,14 @@ class LocalOwner {
   static Future<bool> hasPendingUploads(PowerSyncDatabase db) async =>
       await db.getNextCrudTransaction() != null ||
       await db.getOptional('SELECT 1 FROM image_queue') != null;
+
+  /// How many changes made on this device would be lost with its data: row
+  /// changes in the PowerSync queue, and product pictures not yet uploaded. A
+  /// queued picture removal is not counted: losing it only leaves an unused
+  /// file on the server.
+  static Future<({int changes, int pictures})> unsentCounts(PowerSyncDatabase db) async {
+    final changes = (await db.getUploadQueueStats()).count;
+    final row = await db.get('SELECT COUNT(*) AS cnt FROM image_queue WHERE op = ?', [imageUpload]);
+    return (changes: changes, pictures: row['cnt'] as int);
+  }
 }

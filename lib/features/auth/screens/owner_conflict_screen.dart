@@ -41,8 +41,8 @@ class _OwnerConflictScreenState extends ConsumerState<OwnerConflictScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Discard unsynced changes?'),
         content: const Text(
-            'Sales and stock changes made on this device under the other account have not '
-            'uploaded. Discarding deletes them for good.'),
+            'Changes made on this device under the other account, such as sales, stock or '
+            'product pictures, have not uploaded. Discarding deletes them for good.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Discard changes')),

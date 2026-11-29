@@ -3,11 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_repository.dart';
 import '../../../core/db/database_helper.dart';
+import '../../../core/db/local_owner.dart';
 import '../../../core/models/business_profile.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_mode_provider.dart';
 import '../../../core/utils/money.dart';
+import '../../../core/utils/plural.dart';
 import '../../sales/providers/sales_providers.dart';
 import '../providers/settings_providers.dart';
 
@@ -79,24 +81,28 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Future<void> _signOut(BuildContext context, WidgetRef ref) async {
-    // Signing out removes this device's copy of the shop, so changes that
-    // have not uploaded yet would be lost.
-    final pending = (await (await DatabaseHelper().database).getUploadQueueStats()).count;
+    // Signing out removes this device's copy of the shop, so changes and
+    // pictures that have not uploaded yet would be lost.
+    final unsent = await LocalOwner.unsentCounts(await DatabaseHelper().database);
     if (!context.mounted) return;
+    final lost = [
+      if (unsent.changes > 0) countLabel(unsent.changes, 'change'),
+      if (unsent.pictures > 0) countLabel(unsent.pictures, 'product picture'),
+    ].join(' and ');
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Sign out?'),
-        content: Text(pending > 0
-            ? '$pending changes on this device have not synced yet and will be lost. '
-                'Connect to the internet and wait for them to sync first.'
+        content: Text(lost.isNotEmpty
+            ? 'Not uploaded yet: $lost. Signing out deletes them from this device for good. '
+                'Connect to the internet and wait for the upload first.'
             : 'This removes the shop data from this device. It stays in your shop online '
                 'and comes back when you sign in again.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(pending > 0 ? 'Sign out anyway' : 'Sign out'),
+            child: Text(lost.isNotEmpty ? 'Sign out anyway' : 'Sign out'),
           ),
         ],
       ),
