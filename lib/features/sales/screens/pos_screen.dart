@@ -124,8 +124,16 @@ Future<void> _addToCart(BuildContext context, WidgetRef ref, Product product) as
       builder: (_) => _VariantPicker(product: product, variants: variants),
     );
     if (variant == null || !context.mounted) return;
-    // A sync can have changed the product while the picker was open.
-    product = _current(ref.read(posProductListProvider).value, product);
+  }
+  // A sync can have changed the product while the variants were loaded or
+  // picked; one no longer listed was archived or deleted.
+  final listed = ref.read(posProductListProvider).value;
+  if (listed != null) {
+    if (!listed.any((p) => p.id == product.id)) {
+      _showMessage(context, '${product.name} is no longer available');
+      return;
+    }
+    product = _current(listed, product);
   }
   if (!ref.read(cartProvider).addItem(product, variant: variant) && context.mounted) {
     _showMessage(context, 'No more stock for ${product.name}');
@@ -327,6 +335,11 @@ class _CartPanel extends ConsumerWidget {
                                     ],
                                   ),
                                 ),
+                                if (ci.unavailable)
+                                  Text('No longer available',
+                                      style: TextStyle(
+                                          fontSize: 12, fontWeight: FontWeight.w600,
+                                          color: context.colors.error)),
                                 if (ci.changedPriceMinor case final price?)
                                   _PriceNotice(
                                     text: 'Price is now ${money.format(price)}',
@@ -355,7 +368,11 @@ class _CartPanel extends ConsumerWidget {
                                 icon: Icons.add,
                                 onTap: () {
                                   if (!cart.updateQty(ci.cartKey, ci.qty + 1)) {
-                                    _showMessage(context, 'Only ${ci.available} in stock');
+                                    _showMessage(
+                                        context,
+                                        ci.unavailable
+                                            ? '${ci.displayName} is no longer available'
+                                            : 'Only ${ci.available} in stock');
                                   }
                                 },
                               ),

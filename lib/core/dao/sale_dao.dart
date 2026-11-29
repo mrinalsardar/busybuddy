@@ -5,9 +5,10 @@ import '../models/sale_item.dart';
 import 'sale_item_dao.dart';
 import 'stock_movement_dao.dart';
 
-/// Thrown by [SaleDao.recordSale] when a line can't be sold: not enough stock
-/// (and the profile doesn't allow oversells), or a product with variants sold
-/// without picking one. Nothing is written.
+/// Thrown by [SaleDao.recordSale] when a line can't be sold: the product is
+/// archived or deleted, or the variant is deleted; not enough stock (and the
+/// profile doesn't allow oversells); or a product with variants sold without
+/// picking one. Nothing is written.
 class SaleRejectedException implements Exception {
   final String message;
   const SaleRejectedException(this.message);
@@ -46,8 +47,9 @@ class SaleDao extends BaseDao<Sale> {
 
   /// Record a sale + its line items and decrement stock in a single local
   /// transaction. Throws [SaleRejectedException] (and writes nothing) if any
-  /// line names a variant product without a variant, or would oversell while
-  /// the profile's `allow_oversell` is off. With it on, stock goes negative.
+  /// line names an archived or missing product or a missing variant, names a
+  /// variant product without a variant, or would oversell while the profile's
+  /// `allow_oversell` is off. With it on, stock goes negative.
   ///
   /// The stock change is local only, for display: the sale uploads as one
   /// `record_sale` call (see SupabaseConnector), and the server writes the
@@ -68,6 +70,19 @@ class SaleDao extends BaseDao<Sale> {
       for (final item in items) {
         await insertRow(tx, 'sale_item',
             item.copyWith(saleId: sale.id, profileId: sale.profileId).toMap());
+
+        final product = await tx.getOptional(
+            'SELECT archived FROM product WHERE id = ?', [item.productId]);
+        if (product == null ||
+            product['archived'] == 1 ||
+            (item.variantId != null &&
+                await tx.getOptional(
+                        'SELECT 1 FROM product_variant WHERE id = ? AND product_id = ?',
+                        [item.variantId, item.productId]) ==
+                    null)) {
+          throw SaleRejectedException(
+              '${item.productName} is no longer available. Remove it from the cart.');
+        }
 
         // Product stock is the variant total for variant products, so both
         // change in that case.
