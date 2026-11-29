@@ -28,11 +28,13 @@ class Sent {
   final Map<String, String> query;
   final String prefer;
   final Object? body;
+  final String? authorization;
   Sent(http.Request r)
       : method = r.method,
         path = r.url.path.replaceFirst('/rest/v1/', ''),
         query = r.url.queryParameters,
         prefer = r.headers['Prefer'] ?? r.headers['prefer'] ?? '',
+        authorization = r.headers['Authorization'],
         body = r.body.isEmpty ? null : jsonDecode(r.body);
 
   @override
@@ -65,10 +67,9 @@ class FakeSupabase {
 }
 
 /// A signed-in session whose token does not expire during the test.
-Future<void> signIn(SupabaseClient client) async {
+Future<void> signIn(SupabaseClient client, {String userId = '00000000-0000-0000-0000-000000000001'}) async {
   String b64(Map<String, Object> m) => base64Url.encode(utf8.encode(jsonEncode(m))).replaceAll('=', '');
   final exp = DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000;
-  const userId = '00000000-0000-0000-0000-000000000001';
   final token = '${b64({'alg': 'HS256', 'typ': 'JWT'})}.${b64({'sub': userId, 'exp': exp, 'role': 'authenticated'})}.sig';
   await client.auth.setInitialSession(jsonEncode({
     'access_token': token,
@@ -236,6 +237,86 @@ void main() {
     await expectLater(upload(), throwsStateError);
     expect(server.to('rpc/create_shop'), isEmpty);
     expect(await queueEmpty(), isFalse);
+  });
+
+  group('the session changes while the queue uploads', () {
+    const saleIds = ['sale-1', 'sale-2', 'sale-3'];
+    late String ownerAuthorization;
+
+    Future<List<Map<String, Object?>>> uploadErrors() async =>
+        (await DatabaseHelper().database).getAll('SELECT * FROM upload_error');
+
+    /// Refuses every data request that does not carry the owner's token, as
+    /// the server does, and runs [change] while the first sale is answered.
+    void whileFirstSaleUploads(void Function() change) {
+      var changed = false;
+      server.reply = (s) {
+        if (s.path.startsWith('/auth/')) return null;
+        if (s.authorization != ownerAuthorization) return (code: '42501', status: 401);
+        if (!changed && s.path == 'rpc/record_sale') {
+          changed = true;
+          change();
+        }
+        return null;
+      };
+    }
+
+    setUp(() async {
+      ownerAuthorization = 'Bearer ${server.client.auth.currentSession!.accessToken}';
+      await upload();
+      server.sent.clear();
+      for (final id in saleIds) {
+        await sell(plain, saleId: id);
+      }
+    });
+
+    /// The owner signs in again and the rest uploads, each sale once.
+    Future<void> ownerFinishesTheUpload() async {
+      await signIn(server.client);
+      ownerAuthorization = 'Bearer ${server.client.auth.currentSession!.accessToken}';
+      server.reply = (_) => null;
+      await upload();
+      expect(await queueEmpty(), isTrue);
+      expect(await uploadErrors(), isEmpty);
+    }
+
+    test('a session lost mid-upload keeps the remaining sales queued', () async {
+      whileFirstSaleUploads(() => unawaited(server.client.auth.signOut()));
+
+      await expectLater(upload(), throwsStateError);
+
+      expect(await uploadErrors(), isEmpty);
+      expect(await queueEmpty(), isFalse);
+      expect(server.to('rpc/record_sale'), hasLength(1));
+      await ownerFinishesTheUpload();
+      // Every sale reached the server. The first one's transaction had not
+      // completed, so it goes again: record_sale is idempotent.
+      expect(server.to('rpc/record_sale').map((s) => ((s.body as Map)['sale'] as Map)['id']),
+          ['sale-1', ...saleIds]);
+    });
+
+    test('nothing uploads under another account that signs in mid-upload', () async {
+      whileFirstSaleUploads(() => unawaited(signIn(server.client, userId: 'user-2')));
+
+      await expectLater(upload(), throwsStateError);
+
+      expect(server.to('rpc/record_sale'), hasLength(1));
+      expect(await uploadErrors(), isEmpty);
+      await ownerFinishesTheUpload();
+    });
+
+    test('a refusal that arrives after the session is gone keeps the change queued', () async {
+      server.reply = (s) {
+        if (s.path != 'rpc/record_sale') return null;
+        unawaited(server.client.auth.signOut());
+        return (code: '42501', status: 403);
+      };
+
+      await expectLater(upload(), throwsStateError);
+
+      expect(await uploadErrors(), isEmpty);
+      await ownerFinishesTheUpload();
+    });
   });
 
   test('a session ending on its own keeps local data and queued uploads', () async {

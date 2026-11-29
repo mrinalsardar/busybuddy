@@ -106,7 +106,11 @@ class ProductImageStore {
   /// never block the sync of rows; a rejection that retrying cannot fix is
   /// recorded in `upload_error` and skipped. Returns whether a file is left to
   /// retry.
-  Future<bool> uploadPending(PowerSyncDatabase db) async {
+  ///
+  /// [ownerToken] gives the access token of the queue owner's session, or null
+  /// without one. It is asked before each file, and the request carries it.
+  /// Without it the files stay queued, also after a rejection.
+  Future<bool> uploadPending(PowerSyncDatabase db, Future<String?> Function() ownerToken) async {
     final client = this.client;
     if (client == null) return false;
     var left = false;
@@ -119,9 +123,10 @@ class ProductImageStore {
         await _dequeue(db, id);
         continue;
       }
+      final token = await ownerToken();
+      if (token == null) return true;
       try {
-        await client.storage
-            .from(productImageBucket)
+        await _bucket(client, token)
             .uploadBinary(
               path,
               await file.readAsBytes(),
@@ -131,7 +136,7 @@ class ProductImageStore {
       } on StorageException catch (e) {
         // 409: already there, from an upload whose queue row was not removed.
         if (e.statusCode != '409') {
-          if (!isPermanentStorageError(e)) {
+          if (!isPermanentStorageError(e) || await ownerToken() == null) {
             debugPrint('Product image upload postponed ($path): ${e.statusCode} ${e.message}');
             left = true;
             continue;
@@ -151,7 +156,7 @@ class ProductImageStore {
   /// Removes the queued image files, from the server and from this device. A
   /// failed removal stays queued, as in [uploadPending], which also describes
   /// the result.
-  Future<bool> deletePending(PowerSyncDatabase db) async {
+  Future<bool> deletePending(PowerSyncDatabase db, Future<String?> Function() ownerToken) async {
     var left = false;
     for (final row in await db.getAll("SELECT id, path FROM image_queue WHERE op = ? ORDER BY created_at", [imageDelete])) {
       final path = row['path'] as String;
@@ -162,11 +167,17 @@ class ProductImageStore {
       }
       final client = this.client;
       if (client != null) {
+        // Without the owner's token the removal can succeed and remove nothing.
+        final token = await ownerToken();
+        if (token == null) {
+          left = true;
+          continue;
+        }
         try {
           // Removing a file that is not there succeeds.
-          await client.storage.from(productImageBucket).remove([path]).timeout(requestTimeout);
+          await _bucket(client, token).remove([path]).timeout(requestTimeout);
         } on StorageException catch (e) {
-          if (!isPermanentStorageError(e)) {
+          if (!isPermanentStorageError(e) || await ownerToken() == null) {
             debugPrint('Product image removal postponed ($path): ${e.statusCode} ${e.message}');
             left = true;
             continue;
@@ -182,6 +193,10 @@ class ProductImageStore {
     }
     return left;
   }
+
+  /// The image bucket, with requests sent under [token].
+  StorageFileApi _bucket(SupabaseClient client, String token) =>
+      client.storage.from(productImageBucket).setHeader('Authorization', 'Bearer $token');
 
   Future<void> _dequeue(PowerSyncDatabase db, String id) => db.execute('DELETE FROM image_queue WHERE id = ?', [id]);
 

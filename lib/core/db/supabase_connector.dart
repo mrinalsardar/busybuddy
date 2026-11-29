@@ -30,6 +30,12 @@ import 'local_owner.dart';
 /// later. A change the server rejects for good (a SQLSTATE the README names,
 /// see [isPermanentError]) would block every later change, sales included, so
 /// it is recorded in the local `upload_error` table and skipped.
+///
+/// The session can end or change while the queue uploads, and a request
+/// without the owner's token is refused as if the change were bad. So every
+/// request carries a token checked to be the queue owner's just before it, and
+/// a refusal counts only while the owner is still signed in. Otherwise the
+/// change stays queued.
 class SupabaseConnector extends PowerSyncBackendConnector {
   SupabaseConnector(
     this.client, {
@@ -90,45 +96,65 @@ class SupabaseConnector extends PowerSyncBackendConnector {
     if (owner != null && owner.userId != user.id) {
       throw StateError('Queued changes belong to another account; uploads wait for it to sign in');
     }
+    final ownerId = owner?.userId ?? user.id;
     while (true) {
       final transaction = await database.getNextCrudTransaction();
       if (transaction == null) break;
-      await _uploadTransaction(database, transaction.crud);
+      await _uploadTransaction(database, transaction.crud, ownerId);
       await transaction.complete();
     }
-    await _drainImages(database);
+    await _drainImages(database, ownerId);
   }
 
+  /// The access token of [ownerId]'s session, refreshed first if it expired.
+  /// Null when there is none: signed out, another account, or a refresh that
+  /// failed.
+  Future<String?> _ownerToken(String ownerId) async {
+    try {
+      final session = await client.auth.getSession();
+      return session != null && session.user.id == ownerId ? session.accessToken : null;
+    } on AuthException catch (e) {
+      debugPrint('No session to upload with: ${e.message}');
+      return null;
+    }
+  }
+
+  /// [_ownerToken], or a throw that makes PowerSync retry the change later.
+  Future<String> _requireOwnerToken(String ownerId) async =>
+      await _ownerToken(ownerId) ?? (throw StateError("Uploads wait for the queue owner's session"));
+
   /// Moves the queued image files, one drain at a time, and keeps one timer
-  /// armed while a file is left to retry.
-  Future<void> _drainImages(PowerSyncDatabase database) async {
+  /// armed while a file is left to retry, also after a drain that threw. They
+  /// are the recorded [LocalOwner]'s, or else [ownerId]'s.
+  Future<void> _drainImages(PowerSyncDatabase database, String ownerId) async {
     final images = this.images;
     if (images == null) return;
     final run = _imageDrain.then((_) async {
-      final uploads = await images.uploadPending(database);
-      final deletions = await images.deletePending(database);
+      final owner = (await LocalOwner.read(database))?.userId ?? ownerId;
+      Future<String?> token() => _ownerToken(owner);
+      final uploads = await images.uploadPending(database, token);
+      final deletions = await images.deletePending(database, token);
       return uploads || deletions;
     });
     _imageDrain = run.then((_) {}, onError: (_) {});
-    final left = await run;
-    _imageRetry?.cancel();
-    _imageRetry = left ? Timer(imageRetryDelay, () => _retryImages(database)) : null;
-  }
-
-  Future<void> _retryImages(PowerSyncDatabase database) async {
-    _imageRetry = null;
+    var left = true;
     try {
-      final user = client.auth.currentUser;
-      if (client.auth.currentSession == null || user == null) return;
-      final owner = await LocalOwner.read(database);
-      if (owner != null && owner.userId != user.id) return;
-      await _drainImages(database);
-    } catch (e) {
-      debugPrint('Product image retry stopped: $e');
+      left = await run;
+    } finally {
+      _imageRetry?.cancel();
+      _imageRetry = left ? Timer(imageRetryDelay, () => _retryImages(database, ownerId)) : null;
     }
   }
 
-  Future<void> _uploadTransaction(PowerSyncDatabase database, List<CrudEntry> crud) async {
+  Future<void> _retryImages(PowerSyncDatabase database, String ownerId) async {
+    try {
+      await _drainImages(database, ownerId);
+    } catch (e) {
+      debugPrint('Product image retry failed: $e');
+    }
+  }
+
+  Future<void> _uploadTransaction(PowerSyncDatabase database, List<CrudEntry> crud, String ownerId) async {
     // Sale items upload with their sale, in its record_sale call.
     final newSales = {
       for (final op in crud)
@@ -147,10 +173,12 @@ class SupabaseConnector extends PowerSyncBackendConnector {
         continue;
       }
       final items = op.table == 'sale' && op.op == UpdateType.put ? itemsBySale[op.id] ?? const <CrudEntry>[] : null;
+      final token = await _requireOwnerToken(ownerId);
       try {
-        await _uploadOp(op, items);
+        await _uploadOp(op, items, 'Bearer $token');
       } on PostgrestException catch (e) {
         if (!isPermanentError(e)) rethrow;
+        await _requireOwnerToken(ownerId);
         await _recordFailure(database, [op, ...?items], e.code, e.message);
       } on _UnsupportedChange catch (e) {
         await _recordFailure(database, [op], null, e.message);
@@ -158,7 +186,9 @@ class SupabaseConnector extends PowerSyncBackendConnector {
     }
   }
 
-  Future<void> _uploadOp(CrudEntry op, List<CrudEntry>? saleItems) async {
+  /// Sends [op] with [authorization] instead of whatever session the client
+  /// has when the request goes out.
+  Future<void> _uploadOp(CrudEntry op, List<CrudEntry>? saleItems, String authorization) async {
     final local = _localColumns[op.table] ?? const <String>{};
     final data = {
       for (final e in (op.opData ?? const <String, dynamic>{}).entries)
@@ -168,17 +198,17 @@ class SupabaseConnector extends PowerSyncBackendConnector {
 
     switch ((op.table, op.op)) {
       case ('business_profile', UpdateType.put):
-        await client.rpc('create_shop', params: {'profile': row});
+        await client.rpc('create_shop', params: {'profile': row}).setHeader('Authorization', authorization);
       case ('business_profile', UpdateType.patch):
         if (data.isEmpty) return;
-        await client.rpc('update_profile', params: {'profile': row});
+        await client.rpc('update_profile', params: {'profile': row}).setHeader('Authorization', authorization);
       case ('business_profile', UpdateType.delete):
         throw const _UnsupportedChange('A shop cannot be deleted');
       case ('sale', UpdateType.put):
         await client.rpc('record_sale', params: {
           'sale': row,
           'items': [for (final item in saleItems!) {...?item.opData, 'id': item.id}],
-        });
+        }).setHeader('Authorization', authorization);
       case ('sale_item', UpdateType.put):
         throw const _UnsupportedChange('A sale item uploads only with its new sale (record_sale)');
       case ('stock_movement', UpdateType.put):
@@ -186,16 +216,16 @@ class SupabaseConnector extends PowerSyncBackendConnector {
           {for (final e in row.entries) if (e.key != 'created_by' || e.value != null) e.key: e.value},
           onConflict: 'id',
           ignoreDuplicates: true,
-        );
+        ).setHeader('Authorization', authorization);
       case ('stock_movement', _):
         throw const _UnsupportedChange('Stock movements are never updated or deleted');
       case (_, UpdateType.put):
-        await client.from(op.table).upsert(row);
+        await client.from(op.table).upsert(row).setHeader('Authorization', authorization);
       case (_, UpdateType.patch):
         if (data.isEmpty) return;
-        await client.from(op.table).update(data).eq('id', op.id);
+        await client.from(op.table).update(data).eq('id', op.id).setHeader('Authorization', authorization);
       case (_, UpdateType.delete):
-        await client.from(op.table).delete().eq('id', op.id);
+        await client.from(op.table).delete().eq('id', op.id).setHeader('Authorization', authorization);
     }
   }
 
