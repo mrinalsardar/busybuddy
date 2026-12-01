@@ -119,21 +119,6 @@ as $$
     and (p_since is null or m.created_at::timestamptz >= p_since)
 $$;
 
--- The stock the ledger gives a variant (p_variant set) or a product without
--- variants: the latest applied count or conversion plus the applied relative
--- movements recorded at or after it. For a product that had variants, this
--- holds from its conversion on.
-create function private.ledger_stock(p_product text, p_variant text)
-returns bigint
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select coalesce(r.value, 0) + private.relative_stock_since(p_product, p_variant, r.at)
-  from private.latest_stock_reset(p_product, p_variant) r
-$$;
-
 -- Applies a new stock_movement row once, before it is inserted (a retried id
 -- is skipped). A movement with a variant changes that variant
 -- (product_variant_stock then updates the product); one without a variant

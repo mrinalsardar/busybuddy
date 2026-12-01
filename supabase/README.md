@@ -200,9 +200,8 @@ order it reaches the server:
 
 A movement that changes nothing for these reasons is kept with `applied = 0`
 and raises no `stock_alert`. So the stock of a variant, or of a plain product
-since its last conversion, is always `private.ledger_stock(product_id,
-variant_id)`: the latest applied count or conversion plus the applied relative
-movements recorded at or after it.
+since its last conversion, is always the latest applied count or conversion
+plus the applied relative movements recorded at or after it.
 
 Times: a movement's time is its `created_at`, which the device sets. A
 `sale` movement from `record_sale` takes its sale's `created_at`. A time later

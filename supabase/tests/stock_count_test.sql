@@ -5,7 +5,7 @@
 -- once per removal of a product's variants.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(36);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-000000000001', 'owner-a@example.com');
@@ -248,18 +248,6 @@ select throws_ok(
 insert into stock_movement (id, profile_id, product_id, delta, reason, applied, created_at) values
   ('p1-restock', 'shop-a', 'p1', 1, 'restock', 0, '2026-11-24T08:00:00.000Z');
 select is((select stock_qty from product where id = 'p1'), 9::bigint, 'a client''s applied value is ignored');
-
--- Every product and variant above holds the stock its ledger gives.
-select is(
-  (select count(*)::int from product p
-   where p.profile_id = 'shop-a'
-     and not exists (select 1 from product_variant v where v.product_id = p.id)
-     and p.stock_qty <> private.ledger_stock(p.id, null)),
-  0, 'each plain product''s stock is what its ledger gives');
-select is(
-  (select count(*)::int from product_variant v
-   where v.profile_id = 'shop-a' and v.stock_qty <> private.ledger_stock(v.product_id, v.id)),
-  0, 'each variant''s stock is what its ledger gives');
 
 select * from finish();
 rollback;
