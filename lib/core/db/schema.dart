@@ -179,6 +179,9 @@ const schema = Schema([
       Column.text('product_id'),
       Column.text('variant_id'),
       Column.integer('delta'),
+      // A count (a 'correction'): the counted stock. delta is then the
+      // difference from this device's copy. Null for other movements.
+      Column.integer('counted_qty'),
       // initial | restock | correction | sale | conversion
       Column.text('reason'),
       Column.text('sale_id'),
