@@ -91,8 +91,6 @@ class FakeProfileDao extends BusinessProfileDao {
   Future<BusinessProfile?> getActiveProfile({String? userId}) async => profile;
   @override
   Future<String?> getMemberRole(String profileId, String userId) async => role;
-  @override
-  Future<bool> hasProductsOrSales(String profileId) async => true;
 }
 
 const shop = BusinessProfile(id: 'shop-1', name: 'Shop', type: BusinessType.general);

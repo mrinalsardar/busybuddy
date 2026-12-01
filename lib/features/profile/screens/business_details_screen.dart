@@ -20,6 +20,7 @@ class _BusinessDetailsScreenState extends ConsumerState<BusinessDetailsScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   String _currency = 'INR';
+  int _decimals = currencyDecimals['INR']!;
   final _taxLabelCtrl = TextEditingController(text: 'GST');
   bool _saving = false;
 
@@ -42,7 +43,7 @@ class _BusinessDetailsScreenState extends ConsumerState<BusinessDetailsScreen> {
       name: _nameCtrl.text.trim(),
       type: _type,
       currency: _currency,
-      currencyDecimals: currencyDecimals[_currency]!,
+      currencyDecimals: _decimals,
       taxLabel: _taxLabelCtrl.text.trim(),
       variantSupport: _type.hasVariantSupport,
       expiryTracking: _type.hasExpiryTracking,
@@ -168,8 +169,9 @@ class _BusinessDetailsScreenState extends ConsumerState<BusinessDetailsScreen> {
 
                 _label('Currency'),
                 const SizedBox(height: 8),
-                // Fixed once products or sales exist (see Settings).
+                // Fixed once the shop is created (shown read-only in Settings).
                 DropdownButtonFormField<String>(
+                  key: const Key('currency'),
                   initialValue: _currency,
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.currency_exchange_rounded),
@@ -178,7 +180,31 @@ class _BusinessDetailsScreenState extends ConsumerState<BusinessDetailsScreen> {
                     for (final code in currencyDecimals.keys)
                       DropdownMenuItem(value: code, child: Text(code)),
                   ],
-                  onChanged: (code) => setState(() => _currency = code!),
+                  onChanged: (code) => setState(() {
+                    _currency = code!;
+                    _decimals = currencyDecimals[code]!;
+                  }),
+                ),
+                const SizedBox(height: 20),
+
+                _label('Decimal places'),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<int>(
+                  // A new currency resets it to that currency's default.
+                  key: ValueKey('decimals-$_currency'),
+                  initialValue: _decimals,
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.pin_outlined),
+                  ),
+                  items: [
+                    for (var d = 0; d <= 3; d++) DropdownMenuItem(value: d, child: Text('$d')),
+                  ],
+                  onChanged: (d) => setState(() => _decimals = d!),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  "Currency and decimal places can't be changed after the shop is created.",
+                  style: TextStyle(fontSize: 13, color: context.colors.textSecondary),
                 ),
                 const SizedBox(height: 20),
 

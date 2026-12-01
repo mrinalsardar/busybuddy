@@ -159,15 +159,14 @@ class ActiveProfileNotifier extends StateNotifier<AsyncValue<BusinessProfile?>> 
   }
 
   /// Saves changed settings of the existing profile. Throws [StateError] if
-  /// the currency or its decimals change after products or sales exist,
-  /// because stored minor-unit amounts would be rescaled.
+  /// the currency or its decimals change: they are fixed once the shop is
+  /// created, because amounts are stored in minor units, and another device's
+  /// not yet uploaded amounts would change value (the server refuses it too).
   Future<void> updateProfile(BusinessProfile profile) async {
-    final current = state.value;
-    final currencyChanged = current != null &&
-        (current.currency != profile.currency ||
-            current.currencyDecimals != profile.currencyDecimals);
-    if (currencyChanged && await _dao.hasProductsOrSales(profile.id)) {
-      throw StateError('Currency is locked once products or sales exist');
+    final stored = await _dao.getById(profile.id);
+    if (stored != null &&
+        (stored.currency != profile.currency || stored.currencyDecimals != profile.currencyDecimals)) {
+      throw StateError('Currency is fixed once the shop is created');
     }
     await _dao.update(profile, profile.id);
     state = AsyncValue.data(profile);

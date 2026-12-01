@@ -3,7 +3,6 @@ import 'package:busybuddy/core/providers/core_providers.dart';
 import 'package:busybuddy/core/router/app_router.dart';
 import 'package:busybuddy/core/theme/app_colors.dart';
 import 'package:busybuddy/core/theme/theme_mode_provider.dart';
-import 'package:busybuddy/features/settings/providers/settings_providers.dart';
 import 'package:busybuddy/features/settings/screens/settings_screen.dart';
 import 'package:busybuddy/main.dart';
 import 'package:flutter/services.dart';
@@ -78,7 +77,6 @@ void main() {
           preferencesProvider.overrideWithValue(prefs),
           activeProfileProvider.overrideWith((ref) => _FakeProfile()),
           isOwnerProvider.overrideWithValue(isOwner),
-          canEditCurrencyProvider.overrideWith((ref) async => false),
           routerProvider.overrideWithValue(GoRouter(
               routes: [GoRoute(path: '/', builder: (_, _) => const SettingsScreen())])),
         ],

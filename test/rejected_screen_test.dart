@@ -126,6 +126,21 @@ void main() {
     expect(find.text('Waiting for new product: Big'), findsNWidgets(2));
   });
 
+  screenTest('a currency change from an older version, refused by the server, is listed', (tester) async {
+    await tester.runAsync(() async => (await DatabaseHelper().database).execute(
+        'INSERT INTO upload_error (id, table_name, op, row_id, data, code, message, label, created_at, crud_id, waiting) '
+        "VALUES ('e1', 'business_profile', 'PATCH', 'shop-1', ?, '23514', "
+        "'Currency is fixed once the shop is created', 'Shop', '2026-11-01T09:30:00.000Z', 1, 0)",
+        ['{"currency":"JPY","currency_decimals":0}']));
+    await pumpApp(tester);
+    expect(find.text('1 change was not saved online'), findsOneWidget);
+
+    await tap(tester, find.text('Review'));
+    expect(find.text('Change to shop settings: Shop'), findsOneWidget);
+    expect(find.textContaining('Currency: JPY'), findsOneWidget);
+    expect(find.textContaining('23514'), findsOneWidget);
+  });
+
   screenTest('staff do not see cost prices', (tester) async {
     await tester.runAsync(_recordRejectedProduct);
     await pumpApp(tester, role: 'staff');

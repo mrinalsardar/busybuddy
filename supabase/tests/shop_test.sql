@@ -34,23 +34,24 @@ select throws_ok($$select create_shop('{"id":"shop-a","name":"Taken","type":"gen
 do $$ begin perform create_shop('{"id":"shop-b","name":"Shop B","type":"general"}'); end $$;
 insert into product (id, profile_id, name, sku) values ('pb1', 'shop-b', 'Shirt', 'SKU-1');
 
--- update_profile and the currency lock
+-- update_profile and the currency lock (fixed_currency_test.sql covers the
+-- empty shop and each role)
 set local request.jwt.claims = '{"sub":"aaaaaaaa-0000-0000-0000-000000000001"}';
 select results_eq(
-  $$select currency, currency_decimals, name from update_profile('{"id":"shop-a","currency":"USD","currency_decimals":2}')$$,
-  $$values ('USD'::text, 2::smallint, 'Shop A'::text)$$,
-  'currency can change while the shop is empty; omitted columns are kept');
+  $$select currency, currency_decimals, name from update_profile('{"id":"shop-a","currency":"JPY","currency_decimals":0}')$$,
+  $$values ('JPY'::text, 0::smallint, 'Shop A'::text)$$,
+  'an unchanged currency is accepted; omitted columns are kept');
 select is((update_profile('{"id":"shop-a","created_at":"2000-01-01T00:00:00.000Z"}')).created_at,
   (select created_at from business_profile where id = 'shop-a'), 'update_profile ignores created_at');
 
 insert into product (id, profile_id, name, sku, barcode) values ('p1', 'shop-a', 'Shirt', 'SKU-1', '890001');
 select throws_ok($$select update_profile('{"id":"shop-a","currency":"EUR"}')$$,
-  '23514', 'Currency is locked once products or sales exist', 'currency locked once a product exists');
+  '23514', 'Currency is fixed once the shop is created', 'currency locked once a product exists');
 select throws_ok($$select update_profile('{"id":"shop-a","currency_decimals":3}')$$,
   '23514', null, 'currency_decimals locked once a product exists');
 select throws_ok($$update business_profile set currency = 'EUR' where id = 'shop-a'$$,
   '23514', null, 'direct update is locked too');
-select is((update_profile('{"id":"shop-a","name":"Shop A2","allow_oversell":1,"currency":"USD"}')).name,
+select is((update_profile('{"id":"shop-a","name":"Shop A2","allow_oversell":1,"currency":"JPY"}')).name,
   'Shop A2', 'other fields still update (unchanged currency allowed)');
 
 update product set archived = 1 where id = 'p1';

@@ -562,21 +562,27 @@ void main() {
       expect(avg.containsKey(product.id), isFalse);
     });
 
-    test('currency can change only while there are no products or sales', () async {
+    test('currency and decimals are fixed once the shop is created', () async {
       final notifier = container.read(activeProfileProvider.notifier);
-      final current = container.read(activeProfileProvider).value!;
-
-      await expectLater(
-          notifier.updateProfile(current.copyWith(currencyDecimals: 3)), throwsA(isA<StateError>()));
-      // Other settings still save.
-      await notifier.updateProfile(current.copyWith(allowOversell: true));
-      expect((await BusinessProfileDao().getById(profile.id))!.allowOversell, isTrue);
-
       await DatabaseHelper().deleteDb();
+      // Even a shop with no products or sales.
       const empty = BusinessProfile(id: 'p2', name: 'New', type: BusinessType.general);
       await notifier.setProfile(empty);
-      await notifier.updateProfile(empty.copyWith(currency: 'KWD', currencyDecimals: 3));
-      expect((await BusinessProfileDao().getById('p2'))!.currencyDecimals, 3);
+      for (final changed in [
+        empty.copyWith(currency: 'KWD', currencyDecimals: 3),
+        empty.copyWith(currency: 'JPY'),
+        empty.copyWith(currencyDecimals: 0),
+      ]) {
+        await expectLater(notifier.updateProfile(changed), throwsA(isA<StateError>()));
+      }
+      final saved = (await BusinessProfileDao().getById('p2'))!;
+      expect((saved.currency, saved.currencyDecimals), ('INR', 2));
+      expect(container.read(activeProfileProvider).value, empty);
+
+      // Other settings still save.
+      await notifier.updateProfile(empty.copyWith(allowOversell: true, name: 'Renamed'));
+      final renamed = (await BusinessProfileDao().getById('p2'))!;
+      expect((renamed.allowOversell, renamed.name), (true, 'Renamed'));
     });
 
     test('the router is built once, not rebuilt on profile changes (F-15)', () async {

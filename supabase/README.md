@@ -249,7 +249,7 @@ SQLSTATEs:
 
 - `42501`: not signed in, or not a member/owner.
 - `22023`: bad argument, or an invalid invite.
-- `23514`: currency locked, or a CHECK failed.
+- `23514`: currency or decimals changed after the shop was created, or a CHECK failed.
 - `23505`: unique conflict on an id.
 - `23503`: foreign key, e.g. another shop's product.
 
@@ -305,10 +305,10 @@ Owner only. `profile` holds `id` plus the columns to change. Omitted columns
 keep their value, and `id` and `created_at` are ignored.
 
 A change to `currency` or `currency_decimals` fails (`23514`, "Currency is
-locked once products or sales exist") once the shop has any product
-(archived included) or any sale. This mirrors
-`ActiveProfileNotifier.updateProfile`. A trigger enforces the same lock, so
-it also holds for direct updates.
+fixed once the shop is created"), whether or not the shop has products or
+sales: they are set only by `create_shop`. Sending the current values is
+allowed. This mirrors `ActiveProfileNotifier.updateProfile`. A trigger
+enforces the same lock, so it also holds for direct updates by any role.
 
 ### `create_invite(profile_id text) returns text`
 

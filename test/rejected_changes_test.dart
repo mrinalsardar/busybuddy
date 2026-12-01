@@ -675,6 +675,33 @@ void main() {
     });
   });
 
+  test('a currency change queued by an older version is refused and listed, not retried', () async {
+    // As the server refuses it: the currency is fixed once the shop exists.
+    server.reply = (s) => s.path == 'rpc/update_profile' ? (code: '23514', status: 400) : null;
+    // An older version saved the change without the check the app now makes.
+    await BusinessProfileDao().update(profile.copyWith(currency: 'JPY', currencyDecimals: 0), profile.id);
+    await upload();
+
+    final sent = (server.to('rpc/update_profile').single.body as Map)['profile'] as Map;
+    expect([sent['id'], sent['currency'], sent['currency_decimals']], [profile.id, 'JPY', 0]);
+    expect(await queueEmpty(), isTrue);
+    final card = (await cards()).single;
+    expect(describe(card.root), 'rejected PATCH business_profile');
+    expect(card.root.main.code, '23514');
+    expect(card.dependents, isEmpty);
+    final all = await (await database()).readTransaction(loadUnsentChanges);
+    final description = describeChange(all.single, all, money: MoneyFormat.fallback, showCost: false);
+    expect(description.title, 'Change to shop settings: Shop');
+    expect(description.details, containsAll(['Currency: JPY', 'Currency decimals: 0']));
+
+    // Later changes still upload.
+    server.sent.clear();
+    await ProductDao().update(good.copyWith(name: 'Laces 2'), good.id);
+    await upload();
+    expect(server.to('product').single.method, 'PATCH');
+    expect((await cards()).single.id, card.id);
+  });
+
   test('a rejected edit is sent again even when the row has left the device', () async {
     server.reply = (s) => s.method == 'PATCH' ? (code: '42501', status: 403) : null;
     await ProductDao().update(good.copyWith(name: 'Laces 2'), good.id);

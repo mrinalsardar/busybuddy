@@ -59,16 +59,6 @@ class BusinessProfileDao extends BaseDao<BusinessProfile> {
     return row?['role'] as String?;
   }
 
-  /// True once the profile has any product (archived included) or sale.
-  /// From then on its currency and decimals are locked.
-  Future<bool> hasProductsOrSales(String profileId) async {
-    final row = await (await db).get(
-        'SELECT EXISTS(SELECT 1 FROM product WHERE profile_id = ?) '
-        'OR EXISTS(SELECT 1 FROM sale WHERE profile_id = ?) AS used',
-        [profileId, profileId]);
-    return row['used'] == 1;
-  }
-
   /// Check if a profile already exists (i.e. not a first-launch).
   Future<bool> hasProfile() async {
     return (await count()) > 0;
