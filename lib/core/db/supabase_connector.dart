@@ -326,7 +326,7 @@ class SupabaseConnector extends PowerSyncBackendConnector {
   /// These are the SQLSTATE classes the server functions use (see
   /// supabase/README.md, "Server functions"): 42501 (not a member/owner),
   /// class 22 (bad argument, e.g. 22023) and class 23 (constraint, e.g.
-  /// 23514 currency locked or CHECK, 23505 unique, 23503 foreign key).
+  /// 23514 currency fixed or CHECK, 23505 unique, 23503 foreign key).
   /// Anything else, such as a timeout or an expired token, is retried.
   static bool isPermanentError(PostgrestException e) {
     final code = e.code ?? '';

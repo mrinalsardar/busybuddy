@@ -5,7 +5,6 @@ import 'package:busybuddy/core/models/models.dart';
 import 'package:busybuddy/core/providers/core_providers.dart';
 import 'package:busybuddy/features/inventory/providers/inventory_providers.dart';
 import 'package:busybuddy/features/sales/providers/sales_providers.dart';
-import 'package:busybuddy/features/settings/providers/settings_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
@@ -76,7 +75,6 @@ void main() {
     final today = watch(todayTotalProvider);
     final sales = watch(recentSalesProvider);
     final items = watch(saleItemsProvider('s1'));
-    final currency = watch(canEditCurrencyProvider);
     await _until(categories, (c) => c.isEmpty);
     await _until(product, (p) => p!.name == 'Old name');
     await _until(variants, (v) => v.isEmpty);
@@ -85,7 +83,6 @@ void main() {
     await _until(today, (t) => t == 0);
     await _until(sales, (s) => s.isEmpty);
     await _until(items, (i) => i.isEmpty);
-    await _until(currency, (c) => !c);
 
     await _synced("UPDATE product SET category = 'Bags', stock_qty = 1 WHERE id = 'p1'");
     await _until(categories, (c) => c.join() == 'Bags');
@@ -108,17 +105,6 @@ void main() {
         "unit_price_minor, cost_price_minor) VALUES ('i1', 's1', 'shop-1', 'p1', 'Old name', 1, 500, 0)");
     await _until(items, (i) => i.any((x) => x.id == 'i1'));
     await _until(average, (a) => a['p1'] == 500);
-  });
-
-  test('a synced first product locks the currency in open Settings', () async {
-    await _synced('DELETE FROM product');
-    await loadProfile();
-    final currency = watch(canEditCurrencyProvider);
-    await _until(currency, (c) => c);
-
-    await _synced("INSERT INTO product (id, profile_id, name, archived) VALUES ('p2', 'shop-1', 'X', 0)");
-
-    await _until(currency, (c) => !c);
   });
 
   test('a refresh from sync never drops back to a loading state', () async {

@@ -26,8 +26,8 @@ const schema = Schema([
       Column.integer('expiry_tracking'),
       // 1: a sale may take stock below 0. 0: SaleDao.recordSale rejects it.
       Column.integer('allow_oversell'),
-      // Fixed once the profile has products or sales: amounts are stored in
-      // minor units, so changing it would rescale every stored amount.
+      // Fixed once the shop is created: amounts are stored in minor units,
+      // so changing it would rescale every stored amount.
       Column.integer('currency_decimals'),
       // Local only: not on the server, and never uploaded.
       Column.text('google_account_id'),

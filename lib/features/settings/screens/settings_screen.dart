@@ -9,11 +9,9 @@ import '../../../core/models/business_profile.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_mode_provider.dart';
-import '../../../core/utils/money.dart';
 import '../../../core/utils/plural.dart';
 import '../../sales/providers/sales_providers.dart';
 import '../../sync/providers/rejected_providers.dart';
-import '../providers/settings_providers.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -129,7 +127,6 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(activeProfileProvider).value;
-    final canEditCurrency = ref.watch(canEditCurrencyProvider).value ?? false;
     final isOwner = ref.watch(isOwnerProvider);
     final signedIn = ref.watch(authProvider) != null;
     final unsaved = ref.watch(unsentCountProvider);
@@ -182,39 +179,12 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           _section(context, 'Currency'),
-          if (canEditCurrency && isOwner) ...[
-            ListTile(
-              title: const Text('Currency'),
-              trailing: DropdownButton<String>(
-                value: currencyDecimals.containsKey(profile.currency) ? profile.currency : null,
-                hint: Text(profile.currency),
-                items: [
-                  for (final code in currencyDecimals.keys)
-                    DropdownMenuItem(value: code, child: Text(code)),
-                ],
-                onChanged: (code) => _save(context, ref,
-                    profile.copyWith(currency: code, currencyDecimals: currencyDecimals[code])),
-              ),
-            ),
-            ListTile(
-              title: const Text('Decimal places'),
-              subtitle: const Text('Set from the currency. Change only if your shop prices differently.'),
-              trailing: DropdownButton<int>(
-                value: profile.currencyDecimals,
-                items: [
-                  for (var d = 0; d <= 3; d++) DropdownMenuItem(value: d, child: Text('$d')),
-                ],
-                onChanged: (d) => _save(context, ref, profile.copyWith(currencyDecimals: d)),
-              ),
-            ),
-          ] else
-            ListTile(
-              title: Text('${profile.currency} · ${profile.currencyDecimals} decimal places'),
-              subtitle: Text(isOwner
-                  ? 'Locked once products or sales exist: changing it would change every stored amount.'
-                  : 'Only the shop owner can change this.'),
-              trailing: const Icon(Icons.lock_outline_rounded),
-            ),
+          ListTile(
+            key: const Key('currency'),
+            title: Text('${profile.currency} · ${profile.currencyDecimals} decimal places'),
+            subtitle: const Text('Fixed once the shop is created.'),
+            trailing: const Icon(Icons.lock_outline_rounded),
+          ),
           if (signedIn) ...[
             const SizedBox(height: 16),
             if (isOwner) ...[

@@ -52,7 +52,7 @@ class BusinessProfile extends Equatable {
   final bool expiryTracking;
   /// When true a sale may take stock below 0; otherwise it is rejected.
   final bool allowOversell;
-  /// 0 to 3. Locked once the profile has products or sales.
+  /// 0 to 3. Fixed, with [currency], once the shop is created.
   final int currencyDecimals;
   final String? googleAccountId;
   final DateTime? createdAt;
