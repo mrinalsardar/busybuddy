@@ -158,6 +158,13 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
       child: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
+          if (error != null)
+            ListTile(
+              leading: Icon(Icons.error_outline_rounded, color: context.colors.error),
+              title: Text('This list may be out of date. $error',
+                  style: TextStyle(color: context.colors.error)),
+              subtitle: Text('Pull down to try again.', style: secondary),
+            ),
           _section('People with access'),
           for (final m in data.members)
             ListTile(

@@ -100,6 +100,23 @@ void main() {
     expect(find.text('asha@example.com'), findsOneWidget);
   });
 
+  testWidgets('a failed reload after a removal says the list may be out of date', (tester) async {
+    await pumpStaff(tester);
+    await tester.tap(removeButtonOf('asha@example.com'));
+    await settle(tester);
+    auth.listFailure = const AuthFailure('Could not reach the server. Check your connection.');
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Remove')));
+    await settle(tester);
+    expect(auth.members.map((m) => m.userId), isNot(contains('user-2')));
+    expect(find.textContaining('may be out of date'), findsOneWidget);
+
+    auth.listFailure = null;
+    await tester.fling(find.byType(ListView), const Offset(0, 400), 1000);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('may be out of date'), findsNothing);
+    expect(find.text('asha@example.com'), findsNothing);
+  });
+
   testWidgets('staff get no staff list and no controls', (tester) async {
     dao.role = 'staff';
     await pumpStaff(tester);
