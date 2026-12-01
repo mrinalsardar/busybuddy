@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:busybuddy/core/dao/daos.dart';
 import 'package:busybuddy/core/db/database_helper.dart';
 import 'package:busybuddy/core/db/rejected_changes.dart';
@@ -374,5 +376,40 @@ void main() {
     final left = await tester.runAsync(
         () async => (await DatabaseHelper().database).readTransaction(loadUnsentChanges));
     expect(left, isEmpty);
+  });
+
+  screenTest('after removal from a shop, its waiting sales keep the shop\'s currency format', (tester) async {
+    final status = StreamController<SyncState>();
+    addTearDown(status.close);
+    final dao = FakeProfileDao()
+      ..profile = const BusinessProfile(
+          id: 'shop-1', name: 'Shop', type: BusinessType.general, currency: 'JPY', currencyDecimals: 0)
+      ..role = 'staff';
+    final container = ProviderContainer(overrides: [
+      authRepositoryProvider.overrideWithValue(FakeAuth(user: 'user-1')),
+      businessProfileDaoProvider.overrideWithValue(dao),
+      syncStateProvider.overrideWith((_) => status.stream),
+    ]);
+    addTearDown(container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: Consumer(
+          builder: (_, ref, _) =>
+              MaterialApp.router(theme: AppTheme.lightTheme, routerConfig: ref.watch(routerProvider))),
+    ));
+    status.add(SyncState(lastSyncedAt: DateTime(2026, 1, 1)));
+    await _settle(tester);
+    await tester.runAsync(_recordRejectedProduct);
+
+    // The owner removed the user: the next sync takes the shop off the device.
+    dao.profile = null;
+    status.add(SyncState(lastSyncedAt: DateTime(2026, 1, 2)));
+    await _settle(tester);
+    expect(find.textContaining('You no longer have access to Shop'), findsOneWidget);
+
+    await tap(tester, find.text('Review'));
+    expect(find.textContaining('Sale: JPY 1000'), findsOneWidget);
+    expect(find.textContaining('2 × Big at JPY 500'), findsOneWidget);
+    expect(find.textContaining('INR'), findsNothing);
   });
 }

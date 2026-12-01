@@ -28,7 +28,8 @@ class RejectedScreen extends ConsumerStatefulWidget {
 class _RejectedScreenState extends ConsumerState<RejectedScreen> {
   var _busy = false;
 
-  MoneyFormat get _money => ref.read(activeProfileProvider).value?.money ?? MoneyFormat.fallback;
+  MoneyFormat get _money =>
+      ref.read(activeProfileProvider).value?.money ?? ref.read(lostShopProvider)?.money ?? MoneyFormat.fallback;
 
   /// [changes] as the confirmations list them.
   List<Widget> _listed(List<UnsentChange> changes, List<UnsentChange> all) {
