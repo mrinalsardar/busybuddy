@@ -14,6 +14,7 @@ import '../../features/inventory/screens/product_form_screen.dart';
 import '../../features/sales/screens/pos_screen.dart';
 import '../../features/sales/screens/sale_history_screen.dart';
 import '../../features/settings/screens/settings_screen.dart';
+import '../../features/settings/screens/staff_screen.dart';
 import '../../features/sync/screens/rejected_screen.dart';
 
 /// Built once. Profile and auth changes re-run [GoRouter.redirect] through
@@ -79,6 +80,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, _) => const ProfileTypeScreen(),
         routes: [
           GoRoute(path: 'join', builder: (_, _) => const JoinShopScreen()),
+          // Changes left from a shop the user no longer has access to.
+          GoRoute(path: 'rejected', builder: (_, _) => const RejectedScreen(backPath: '/onboarding')),
           GoRoute(
             path: 'details/:type',
             builder: (_, state) {
@@ -129,6 +132,7 @@ final routerProvider = Provider<GoRouter>((ref) {
               child: SettingsScreen(),
             ),
             routes: [
+              GoRoute(path: 'staff', builder: (_, _) => const StaffScreen()),
               GoRoute(
                 path: 'rejected',
                 builder: (_, _) => const RejectedScreen(),

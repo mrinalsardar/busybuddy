@@ -15,6 +15,8 @@ import 'package:busybuddy/features/profile/screens/join_shop_screen.dart';
 import 'package:busybuddy/features/profile/screens/profile_type_screen.dart';
 import 'package:busybuddy/features/sales/providers/sales_providers.dart';
 import 'package:busybuddy/features/settings/screens/settings_screen.dart';
+import 'package:busybuddy/features/sync/providers/rejected_providers.dart';
+import 'package:busybuddy/features/sync/screens/rejected_screen.dart';
 import 'package:busybuddy/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -80,6 +82,38 @@ class FakeAuth implements AuthRepository {
     joined.add(code);
     return 'shop-1';
   }
+
+  /// The shop's members and unused invites, as the server lists them.
+  final members = <StaffMember>[
+    StaffMember(userId: 'user-1', email: 'owner@example.com', role: 'owner', joinedAt: DateTime.utc(2026, 1, 1)),
+    StaffMember(userId: 'user-2', email: 'asha@example.com', role: 'staff', joinedAt: DateTime.utc(2026, 1, 2)),
+  ];
+  final openInvites = <StaffInvite>[
+    StaffInvite(code: 'WXYZ234567', expiresAt: DateTime.utc(2026, 1, 8)),
+  ];
+
+  /// Thrown by the next list call, e.g. offline.
+  AuthFailure? listFailure;
+
+  @override
+  Future<List<StaffMember>> listMembers(String profileId) async {
+    if (listFailure case final failure?) throw failure;
+    return List.of(members);
+  }
+
+  @override
+  Future<List<StaffInvite>> listInvites(String profileId) async {
+    if (listFailure case final failure?) throw failure;
+    return List.of(openInvites);
+  }
+
+  @override
+  Future<void> removeMember(String profileId, String userId) async =>
+      members.removeWhere((m) => m.userId == userId);
+
+  @override
+  Future<void> revokeInvite(String profileId, String code) async =>
+      openInvites.removeWhere((i) => i.code == code);
 }
 
 /// A profile DAO that answers from memory, so widget tests need no database.
@@ -319,6 +353,49 @@ void main() {
       expect(find.byType(JoinShopScreen), findsNothing);
     });
 
+    testWidgets('a user removed from the shop is told so, and can review what was not saved',
+        (tester) async {
+      auth = FakeAuth(user: 'user-1');
+      dao
+        ..profile = shop
+        ..role = 'staff';
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(auth),
+          businessProfileDaoProvider.overrideWithValue(dao),
+          syncStateProvider.overrideWith((_) => status.stream),
+          unsentCountProvider.overrideWithValue(2),
+          unsentChangesProvider.overrideWith((_) async => const []),
+        ],
+        child: const BusyBuddyApp(),
+      ));
+      status.add(SyncState(lastSyncedAt: DateTime(2026, 1, 1)));
+      await settle(tester);
+      expect(find.byType(ProfileTypeScreen), findsNothing);
+
+      // The owner removed the user: the next sync takes the shop off the device.
+      dao.profile = null;
+      status.add(SyncState(lastSyncedAt: DateTime(2026, 1, 2)));
+      await settle(tester);
+      expect(find.byType(ProfileTypeScreen), findsOneWidget);
+      expect(find.textContaining('You no longer have access to Shop'), findsOneWidget);
+      expect(find.textContaining('2 changes'), findsOneWidget);
+
+      await tester.tap(find.text('Review'));
+      await settle(tester);
+      expect(find.byType(RejectedScreen), findsOneWidget);
+    });
+
+    testWidgets('a new user without a shop sees no removal notice', (tester) async {
+      auth = FakeAuth(user: 'user-1');
+      await pumpApp(tester);
+      status.add(SyncState(lastSyncedAt: DateTime(2026, 1, 1)));
+      await settle(tester);
+      expect(find.byType(ProfileTypeScreen), findsOneWidget);
+      expect(find.textContaining('no longer have access'), findsNothing);
+      expect(find.text('Review'), findsNothing);
+    });
+
     testWidgets('without a backend there is no login or invite option', (tester) async {
       auth = FakeAuth(enabled: false);
       await pumpApp(tester);
@@ -352,6 +429,9 @@ void main() {
       await settle(tester);
       expect(auth.invites, 1);
       expect(find.text('ABCD234567'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await settle(tester);
+      expect(find.text('Manage staff'), findsOneWidget);
     });
 
     testWidgets('staff see shop settings read-only and cannot invite', (tester) async {
@@ -362,6 +442,7 @@ void main() {
       await pumpSettings(tester);
       expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged, isNull);
       expect(find.text('Invite staff'), findsNothing);
+      expect(find.text('Manage staff'), findsNothing);
       expect(find.text('Only the shop owner can change these settings.'), findsOneWidget);
       expect(find.text('Sign out'), findsOneWidget);
     });
