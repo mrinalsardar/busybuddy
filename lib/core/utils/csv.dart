@@ -18,14 +18,17 @@ String csvField(String? value) {
 
 /// A free-text field typed by a person (name, note, category). A spreadsheet
 /// runs a cell that starts with `=`, `+`, `-`, `@`, tab or CR as a formula, so
-/// such a value gets a leading apostrophe, which spreadsheets do not show.
-/// Numbers and dates never go through here, so a negative amount stays a number.
+/// such a value gets a leading apostrophe. Opening a CSV shows that apostrophe
+/// as part of the value, so a plain number or phone number ("+919876543210",
+/// "-5", "+1 (555) 010-0199"), which cannot be a formula, is left unchanged.
 String csvText(String? value) {
   if (value == null || value.isEmpty) return '';
   final first = value.codeUnitAt(0);
   final risky = first == 0x3D || first == 0x2B || first == 0x2D || first == 0x40 || first == 0x09 || first == 0x0D;
-  return csvField(risky ? "'$value" : value);
+  return csvField(risky && !_numberLike.hasMatch(value) ? "'$value" : value);
 }
+
+final _numberLike = RegExp(r'^[+-]?[0-9 ().-]*[0-9][0-9 ().-]*$');
 
 /// A finished row from already-formatted fields, with its line ending.
 String csvRow(Iterable<String> fields) => '${fields.join(',')}$csvNewline';
