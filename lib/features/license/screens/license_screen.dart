@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/db/license_state.dart';
+import '../../../core/providers/core_providers.dart';
 import '../../../core/providers/license_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/plural.dart';
@@ -52,6 +53,16 @@ class LicenseScreen extends ConsumerWidget {
                 title: const Text('Read-only'),
                 subtitle: const Text('You can view your sales and stock, but no new sales or changes can be '
                     'recorded. Your data is safe.'),
+              ),
+            // Not offered before a shop exists (onboarding) or to staff.
+            if (ref.watch(activeProfileProvider).value != null && ref.watch(isOwnerProvider))
+              ListTile(
+                key: const Key('licenseExport'),
+                leading: const Icon(Icons.ios_share_rounded),
+                title: const Text('Export your data'),
+                subtitle: const Text('Save your sales, stock and expenses as CSV files.'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.go('/settings/export'),
               ),
             if (status.kind != LicenseKind.staff && status.kind != LicenseKind.oneTime &&
                 status.kind != LicenseKind.subscription) ...[

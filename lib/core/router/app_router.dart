@@ -13,6 +13,7 @@ import '../../features/inventory/screens/product_list_screen.dart';
 import '../../features/inventory/screens/product_form_screen.dart';
 import '../../features/sales/screens/pos_screen.dart';
 import '../../features/sales/screens/sale_history_screen.dart';
+import '../../features/export/screens/export_screen.dart';
 import '../../features/license/screens/license_screen.dart';
 import '../../features/settings/screens/settings_screen.dart';
 import '../../features/settings/screens/staff_screen.dart';
@@ -136,6 +137,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(path: 'staff', builder: (_, _) => const StaffScreen()),
               GoRoute(path: 'license', builder: (_, _) => const LicenseScreen()),
+              GoRoute(path: 'export', builder: (_, _) => const ExportScreen()),
               GoRoute(
                 path: 'rejected',
                 builder: (_, _) => const RejectedScreen(),
