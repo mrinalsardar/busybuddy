@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../db/database_helper.dart';
 import '../db/license_state.dart';
+import '../models/models.dart';
 import 'core_providers.dart';
 
 /// What the app knows of this device's license at one moment. Nothing blocks on
@@ -80,15 +81,20 @@ final licenseDebugOverrideProvider = StateProvider<LicenseDebugOverride>((_) {
 });
 
 /// The device's license, loaded at startup (which also starts the trial on a
-/// first launch). Rebuilt when the user signs in or out; becomes staff once the
-/// signed-in user is known to be staff of the shop.
+/// first launch) and re-read whenever its row changes, e.g. cleared on sign-out.
+/// Becomes staff once the signed-in user is known to be staff of the shop, and
+/// is cleared like on sign-out when the user is removed from the shop.
 final licenseProvider = StateNotifierProvider<LicenseNotifier, AsyncValue<LicenseStatus>>((ref) {
-  final notifier = LicenseNotifier(signedIn: ref.watch(authProvider) != null);
+  final auth = ref.watch(authRepositoryProvider);
+  final notifier = LicenseNotifier(signedIn: () => auth.userId != null);
   ref.listen<LicenseDebugOverride>(licenseDebugOverrideProvider, (_, next) => notifier.setOverride(next),
       fireImmediately: true);
   ref.listen<AsyncValue<ShopRole>>(shopRoleProvider, (_, next) {
-    if (next.value == ShopRole.staff) notifier.markStaff();
+    if (next case AsyncData(value: ShopRole.staff)) notifier.markStaff();
   }, fireImmediately: true);
+  ref.listen<BusinessProfile?>(lostShopProvider, (_, next) {
+    if (next != null) notifier.clear();
+  });
   return notifier;
 });
 
@@ -97,15 +103,17 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
       : _clock = clock ?? (() => DateTime.now().toUtc()),
         _allowOverride = allowOverride ?? debugLicenseOverrideAllowed(),
         super(const AsyncValue.loading()) {
+    _watch();
     refresh();
   }
 
-  /// Whether a backend account is signed in: such a device with no stored
+  /// Whether a backend account is signed in now: such a device with no stored
   /// license row never starts a trial (see [LicenseStore.load]).
-  final bool signedIn;
+  final bool Function() signedIn;
   final DateTime Function() _clock;
   final bool _allowOverride;
   LicenseState? _stored;
+  StreamSubscription<Object?>? _changes;
   LicenseDebugOverride _override = const LicenseDebugOverride();
   Future<void> _tail = Future.value();
 
@@ -113,15 +121,43 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
   /// to the foreground, since the trial ends while it runs.
   Future<void> refresh() => _enqueue(() async {
         final db = await DatabaseHelper().database;
-        _stored = await LicenseStore.load(db, _clock(), signedIn: signedIn);
+        _stored = await LicenseStore.load(db, _clock(), signedIn: signedIn());
         _publish();
       });
+
+  /// The user was removed from the shop: forgets the license as a sign-out does.
+  Future<void> clear() => _enqueue(() async {
+        final db = await DatabaseHelper().database;
+        await LicenseStore.clear(db);
+        _stored = await LicenseStore.load(db, _clock(), signedIn: signedIn());
+        _publish();
+      });
+
+  // Re-reads the row after any write, e.g. a clear on sign-out. Reading does
+  // not write, so this does not loop.
+  void _watch() {
+    DatabaseHelper().database.then((db) {
+      if (!mounted) return;
+      _changes = db.onChange({'license_state'}, triggerImmediately: false).listen((_) => _enqueue(() async {
+            _stored = await LicenseStore.read(db) ?? await LicenseStore.load(db, _clock(), signedIn: signedIn());
+            _publish();
+          }));
+    }, onError: (Object _) {
+      // refresh reports a database that cannot open.
+    });
+  }
+
+  @override
+  void dispose() {
+    _changes?.cancel();
+    super.dispose();
+  }
 
   /// The device joined a shop as staff: it has no trial and needs no license of
   /// its own. Does not replace a purchased license.
   Future<void> markStaff() => _enqueue(() async {
         final db = await DatabaseHelper().database;
-        var stored = _stored ?? await LicenseStore.load(db, _clock(), signedIn: signedIn);
+        var stored = await LicenseStore.load(db, _clock(), signedIn: signedIn());
         if (stored.kind == LicenseKind.trial || stored.kind == LicenseKind.none) {
           await LicenseStore.setKind(db, LicenseKind.staff);
           stored = LicenseState(

@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:busybuddy/core/db/database_helper.dart';
 import 'package:busybuddy/core/db/license_state.dart';
+import 'package:busybuddy/core/providers/core_providers.dart';
 import 'package:busybuddy/core/providers/license_provider.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'auth_test.dart' show FakeAuth, FakeProfileDao, shop;
 import 'test_db.dart';
 
 final _t0 = DateTime.utc(2026, 12, 1, 9);
@@ -12,12 +17,20 @@ void main() {
 
   Future<LicenseNotifier> notifier(DateTime Function() clock,
       {bool signedIn = false, bool allowOverride = false}) async {
-    final n = LicenseNotifier(signedIn: signedIn, clock: clock, allowOverride: allowOverride);
+    final n = LicenseNotifier(signedIn: () => signedIn, clock: clock, allowOverride: allowOverride);
+    addTearDown(n.dispose);
     await n.refresh();
     return n;
   }
 
   LicenseStatus status(LicenseNotifier n) => n.state.requireValue;
+
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 200 && !done(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(done(), isTrue);
+  }
 
   group('trial clock', () {
     test('first launch starts a 15-day trial', () async {
@@ -129,7 +142,9 @@ void main() {
 
   group('clear on sign-out', () {
     test('disconnectAndClear removes the row, so the next launch starts a new trial', () async {
-      await notifier(() => _t0);
+      final first = LicenseNotifier(signedIn: () => false, clock: () => _t0, allowOverride: false);
+      await first.refresh();
+      first.dispose();
       final db = await DatabaseHelper().database;
       expect(await LicenseStore.read(db), isNotNull);
       await DatabaseHelper().disconnectAndClear();
@@ -138,6 +153,60 @@ void main() {
       final s = status(await notifier(() => later));
       expect(s.kind, LicenseKind.trial);
       expect(s.trialEndsAt, later.add(const Duration(days: 15)));
+    });
+
+    test('a running notifier sees the clear and starts a new trial at once', () async {
+      var now = _t0;
+      var signedIn = true;
+      final n = LicenseNotifier(signedIn: () => signedIn, clock: () => now, allowOverride: false);
+      addTearDown(n.dispose);
+      await n.refresh();
+      await n.markStaff();
+      expect(status(n).kind, LicenseKind.staff);
+
+      now = _t0.add(const Duration(days: 30));
+      signedIn = false;
+      await DatabaseHelper().disconnectAndClear();
+      await until(() => status(n).kind == LicenseKind.trial);
+      expect(status(n).trialEndsAt, now.add(const Duration(days: 15)));
+      final stored = await LicenseStore.read(await DatabaseHelper().database);
+      expect(stored!.kind, LicenseKind.trial);
+      expect(stored.firstLaunchAt, now);
+    });
+  });
+
+  group('removed from the shop', () {
+    test('a staff device loses its staff kind and gets none, not a trial', () async {
+      final auth = FakeAuth(user: 'user-2');
+      final dao = FakeProfileDao()
+        ..profile = shop
+        ..role = 'staff';
+      final syncs = StreamController<SyncState>();
+      addTearDown(syncs.close);
+      final container = ProviderContainer(overrides: [
+        authRepositoryProvider.overrideWithValue(auth),
+        businessProfileDaoProvider.overrideWithValue(dao),
+        syncStateProvider.overrideWith((_) => syncs.stream),
+      ]);
+      addTearDown(container.dispose);
+      container.listen(licenseProvider, (_, _) {});
+      container.listen(activeProfileProvider, (_, _) {});
+      LicenseKind? kind() => container.read(licenseProvider).value?.kind;
+
+      await until(() => kind() == LicenseKind.staff);
+      final db = await DatabaseHelper().database;
+      expect((await LicenseStore.read(db))!.kind, LicenseKind.staff);
+
+      // A sync takes the shop off this device: the owner removed the user.
+      dao
+        ..profile = null
+        ..role = null;
+      syncs.add(SyncState(lastSyncedAt: DateTime.utc(2026, 12, 2)));
+      await until(() => container.read(lostShopProvider) != null);
+      await until(() => kind() == LicenseKind.none);
+      final stored = await LicenseStore.read(db);
+      expect(stored!.kind, LicenseKind.none);
+      expect(container.read(licenseProvider).requireValue.hasAccess, isFalse);
     });
   });
 

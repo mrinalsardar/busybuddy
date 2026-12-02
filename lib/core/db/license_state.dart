@@ -106,6 +106,9 @@ class LicenseStore {
         );
       });
 
+  /// Deletes the row, as a sign-out does.
+  static Future<void> clear(PowerSyncDatabase db) => db.execute('DELETE FROM license_state');
+
   /// Changes the kind of an existing row. Does nothing without one.
   static Future<void> setKind(PowerSyncDatabase db, LicenseKind kind) =>
       db.execute('UPDATE license_state SET kind = ? WHERE id = ?', [kind.dbName, _rowId]);
