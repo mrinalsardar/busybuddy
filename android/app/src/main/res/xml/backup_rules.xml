@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and lower: Auto Backup rules. The shop database and its pictures
+     are not backed up, so a reinstall starts with no shop data. The paths are
+     relative to Context.getFilesDir(), which is what getApplicationSupportDirectory
+     returns on Android (path_provider_android). Keep in step with data_extraction_rules.xml. -->
+<full-backup-content>
+    <exclude domain="file" path="busybuddy.db"/>
+    <exclude domain="file" path="busybuddy.db-wal"/>
+    <exclude domain="file" path="busybuddy.db-shm"/>
+    <exclude domain="file" path="busybuddy.db-journal"/>
+    <exclude domain="file" path="product_images"/>
+</full-backup-content>
