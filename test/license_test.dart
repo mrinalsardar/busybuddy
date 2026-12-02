@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:busybuddy/core/db/database_helper.dart';
 import 'package:busybuddy/core/db/license_state.dart';
+import 'package:busybuddy/core/db/sync_session.dart';
 import 'package:busybuddy/core/providers/core_providers.dart';
 import 'package:busybuddy/core/providers/license_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -175,6 +176,26 @@ void main() {
     });
   });
 
+  group('owner conflict', () {
+    test('a clear while another account waits on a conflict gives none, not a trial', () async {
+      final container = ProviderContainer(overrides: [
+        authRepositoryProvider.overrideWithValue(_ConflictAuth()),
+        syncStateProvider.overrideWith((_) => const Stream.empty()),
+      ]);
+      addTearDown(container.dispose);
+      container.listen(licenseProvider, (_, _) {});
+      LicenseKind? kind() => container.read(licenseProvider).value?.kind;
+      await until(() => kind() != null);
+
+      final db = await DatabaseHelper().database;
+      await DatabaseHelper().disconnectAndClear();
+      final before = container.read(licenseProvider);
+      await until(() => !identical(container.read(licenseProvider), before));
+      expect(kind(), LicenseKind.none);
+      expect((await LicenseStore.read(db))!.kind, LicenseKind.none);
+    });
+  });
+
   group('removed from the shop', () {
     test('a staff device loses its staff kind and gets none, not a trial', () async {
       final auth = FakeAuth(user: 'user-2');
@@ -238,4 +259,13 @@ void main() {
       expect(debugLicenseOverrideAllowed(debugMode: false, flavor: 'dev'), isFalse);
     });
   });
+}
+
+/// Another account signed in over unsynced changes: the session exists, but
+/// the repository reports no usable user until the conflict is resolved.
+class _ConflictAuth extends FakeAuth {
+  _ConflictAuth() : super(user: null);
+
+  @override
+  OwnerConflict? get conflict => const OwnerConflict(previousEmail: 'a@example.com');
 }

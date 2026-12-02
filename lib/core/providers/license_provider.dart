@@ -86,7 +86,7 @@ final licenseDebugOverrideProvider = StateProvider<LicenseDebugOverride>((_) {
 /// is cleared like on sign-out when the user is removed from the shop.
 final licenseProvider = StateNotifierProvider<LicenseNotifier, AsyncValue<LicenseStatus>>((ref) {
   final auth = ref.watch(authRepositoryProvider);
-  final notifier = LicenseNotifier(signedIn: () => auth.userId != null);
+  final notifier = LicenseNotifier(signedIn: () => auth.userId != null || auth.conflict != null);
   ref.listen<LicenseDebugOverride>(licenseDebugOverrideProvider, (_, next) => notifier.setOverride(next),
       fireImmediately: true);
   ref.listen<AsyncValue<ShopRole>>(shopRoleProvider, (_, next) {
