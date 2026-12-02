@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:path/path.dart';
@@ -20,6 +21,10 @@ class DatabaseHelper {
 
   static Future<PowerSyncDatabase>? _database;
   static String? _path;
+  static final _cleared = StreamController<void>.broadcast();
+
+  /// Emits after [disconnectAndClear] deleted the local data, e.g. on sign-out.
+  Stream<void> get cleared => _cleared.stream;
 
   /// The database, opened on first use at the path given to [open] or, by
   /// default, in the app support directory.
@@ -68,6 +73,7 @@ class DatabaseHelper {
     await (await database).disconnectAndClear();
     final images = await productImageDir();
     if (await images.exists()) await images.delete(recursive: true);
+    _cleared.add(null);
   }
 
   /// Wipe local data — used when user chooses "start fresh". Data already on

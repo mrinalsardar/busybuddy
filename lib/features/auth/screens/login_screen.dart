@@ -2,11 +2,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_repository.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/providers/license_provider.dart';
 import '../../../core/theme/app_colors.dart';
 
 /// Email one-time-code sign-in. Step 1 asks for the email and sends a code;
 /// step 2 asks for the code. A successful sign-in changes [authProvider], and
 /// the router leaves this screen.
+///
+/// Reached from onboarding through an [AccountFlow], the user can go back,
+/// which ends the flow. A device in account mode has no way back: it needs
+/// its account.
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
@@ -67,15 +72,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final flow = ref.watch(accountFlowProvider);
+    final canGoBack = flow != null && ref.watch(accountModeProvider) == false;
     return Scaffold(
+      appBar: canGoBack
+          ? AppBar(
+              leading: IconButton(
+                key: const Key('loginBack'),
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => ref.read(accountFlowProvider.notifier).end(),
+              ),
+            )
+          : null,
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(height: 64),
-              Text('Sign in to\nBusyBuddy',
+              SizedBox(height: canGoBack ? 8 : 64),
+              Text(flow == AccountFlow.join ? 'Sign in to\njoin a shop' : 'Sign in to\nBusyBuddy',
                   style: TextStyle(
                       fontSize: 34,
                       fontWeight: FontWeight.w800,
@@ -85,7 +101,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               Text(
                 _codeSent
                     ? 'We emailed a code to $_email.'
-                    : 'We email you a one-time code. No password needed.',
+                    : flow == AccountFlow.join
+                        ? 'Then enter the invite code from the shop owner. We email you a one-time code. '
+                            'No password needed.'
+                        : 'We email you a one-time code. No password needed.',
                 style: TextStyle(fontSize: 15, color: context.colors.textSecondary),
               ),
               const SizedBox(height: 32),

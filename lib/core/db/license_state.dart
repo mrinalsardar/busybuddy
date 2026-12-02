@@ -31,6 +31,11 @@ enum LicenseKind {
   const LicenseKind(this.dbName);
   final String dbName;
 
+  /// The device belongs to a backend account and syncs: a subscription, a
+  /// staff device, or a signed-in device whose kind a later phase decides.
+  /// Trial and one-time devices are local only.
+  bool get isAccount => this == subscription || this == staff || this == none;
+
   static LicenseKind fromDb(Object? value) =>
       values.firstWhere((k) => k.dbName == value, orElse: () => LicenseKind.none);
 }
@@ -112,4 +117,11 @@ class LicenseStore {
   /// Changes the kind of an existing row. Does nothing without one.
   static Future<void> setKind(PowerSyncDatabase db, LicenseKind kind) =>
       db.execute('UPDATE license_state SET kind = ? WHERE id = ?', [kind.dbName, _rowId]);
+
+  /// A backend account signed in on this device: a trial becomes kind none,
+  /// the signed-in placeholder (see [load]). Leaves every other kind, and a
+  /// missing row, which [load] creates as none while signed in.
+  static Future<void> endTrialForAccount(PowerSyncDatabase db) => db.execute(
+      'UPDATE license_state SET kind = ? WHERE id = ? AND kind = ?',
+      [LicenseKind.none.dbName, _rowId, LicenseKind.trial.dbName]);
 }

@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/auth/auth_repository.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/providers/license_provider.dart';
 import '../../../core/theme/app_colors.dart';
 
 /// Joins an existing shop as staff with an invite code from its owner. Needs
-/// a connection. Once joined, the shop's data downloads with the next sync;
-/// the router then leaves this screen by itself.
+/// a connection. A joined device is a staff device at once: no trial, no
+/// license of its own. The shop's data downloads with the next sync; the
+/// router then leaves this screen by itself.
 class JoinShopScreen extends ConsumerStatefulWidget {
   const JoinShopScreen({super.key});
 
@@ -39,6 +43,8 @@ class _JoinShopScreenState extends ConsumerState<JoinShopScreen> {
     });
     try {
       await ref.read(authRepositoryProvider).joinShop(code);
+      // Recorded in the background: the screen does not wait for the database.
+      unawaited(ref.read(licenseProvider.notifier).markStaff());
       if (mounted) setState(() => _joined = true);
     } on AuthFailure catch (e) {
       if (mounted) setState(() => _error = e.message);
@@ -53,7 +59,11 @@ class _JoinShopScreenState extends ConsumerState<JoinShopScreen> {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => context.go('/onboarding'),
+          onPressed: () {
+            // Otherwise the router brings a user who signed in to join back here.
+            ref.read(accountFlowProvider.notifier).end();
+            context.go('/onboarding');
+          },
         ),
       ),
       body: SafeArea(

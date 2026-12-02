@@ -76,6 +76,33 @@ class OwnerConflictNotifier extends StateNotifier<OwnerConflict?> {
   }
 }
 
+/// A sign-in the user started from onboarding on a device without an
+/// account: to join a shop as staff, or to use an existing account.
+enum AccountFlow { join, signIn }
+
+/// The account flow in progress, or null. While set, the router keeps a
+/// signed-out device at /login, and after the first sync a [AccountFlow.join]
+/// leads to the invite code screen. Ends on sign-out and once the device has a
+/// shop; the screens end it when the user goes back.
+final accountFlowProvider = StateNotifierProvider<AccountFlowNotifier, AccountFlow?>((ref) {
+  final notifier = AccountFlowNotifier();
+  ref.listen<String?>(authProvider, (prev, next) {
+    if (prev != null && next == null) notifier.end();
+  });
+  ref.listen<AsyncValue<BusinessProfile?>>(activeProfileProvider, (_, next) {
+    if (next.value != null) notifier.end();
+  });
+  return notifier;
+});
+
+class AccountFlowNotifier extends StateNotifier<AccountFlow?> {
+  AccountFlowNotifier() : super(null);
+
+  void start(AccountFlow flow) => state = flow;
+
+  void end() => state = null;
+}
+
 /// What the app needs to know of the sync with the server.
 class SyncState {
   const SyncState({this.lastSyncedAt});
@@ -115,6 +142,11 @@ final activeProfileProvider =
     final at = next.value?.lastSyncedAt;
     if (at != null && at != prev?.value?.lastSyncedAt) notifier.reloadAfterSync();
   });
+  // A sign-out deletes the shop after the user change rebuilt this provider:
+  // read it again, or a device that is local after the sign-out would still
+  // show the deleted shop.
+  final cleared = DatabaseHelper().cleared.listen((_) => notifier.refresh());
+  ref.onDispose(cleared.cancel);
   return notifier;
 });
 

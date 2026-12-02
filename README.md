@@ -1,13 +1,13 @@
 # BusyBuddy
 
-BusyBuddy is a local-first retail point-of-sale (POS) and inventory app for small shops, built with Flutter. A shop owner and their staff can ring up sales, track stock and see sales history on a phone. The app works fully offline. When a backend is configured, it signs users in and syncs each shop's data between devices.
+BusyBuddy is a local-first retail point-of-sale (POS) and inventory app for small shops, built with Flutter. A shop owner and their staff can ring up sales, track stock and see sales history on a phone. The app works fully offline. A new shop lives on the phone only, with no account. When a backend is configured, a device can instead sign in to an account, or join a shop as staff, and then syncs the shop's data between devices.
 
 ## Features
 
 The app modules live under `lib/features/`:
 
 - **Onboarding and shop profile** (`profile`): create a shop, choose its type (`shoes`, `fashion`, `grocery` or `general`), currency and decimal places (fixed once the shop is created), or join an existing shop with an invite code.
-- **Sign-in** (`auth`): sign in with an emailed one-time code. Only available when a backend is configured (see [Backend](#backend)).
+- **Sign-in** (`auth`): sign in with an emailed one-time code. Only available when a backend is configured (see [Backend](#backend)). A new device chooses at the start: start a new shop on this phone (local only, no sign-in, with the free trial), join a shop with an invite code from its owner (sign in, then enter the code; a staff device has no trial and needs no license of its own), or sign in to an existing account. Only a device with an account syncs. If its session ends, it asks to sign in again; signing out removes the shop from the device, which then starts over. A phone with a local shop cannot sign in: moving that shop to an account is not available yet.
 - **Inventory** (`inventory`): add, edit, search and filter products, with optional variants and expiry dates depending on the shop type. Products are archived, not deleted, once they have been sold. Stock changes are recorded as stock movements.
 - **Point of sale** (`sales`): build a cart, edit the price of a line and charge the sale. Open cart lines pick up product name changes. A changed product price does not change a line's price: the line shows "Price is now X", which you can tap to use the new price. A line whose product is archived or deleted, or whose variant is deleted, shows "No longer available". Its quantity cannot be raised and the sale cannot be charged until the line is removed or the product is restored. Selling beyond stock is rejected unless the shop allows it.
 - **Sales history** (`sales`): list of recorded sales; tap a sale to see its line items, payment and totals.

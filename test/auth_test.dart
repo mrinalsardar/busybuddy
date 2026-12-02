@@ -4,10 +4,12 @@ import 'package:busybuddy/core/auth/auth_repository.dart';
 import 'package:busybuddy/core/dao/business_profile_dao.dart';
 import 'package:busybuddy/core/db/database_helper.dart';
 import 'package:busybuddy/core/db/image_queue.dart';
+import 'package:busybuddy/core/db/license_state.dart';
 import 'package:busybuddy/core/db/local_owner.dart';
 import 'package:busybuddy/core/db/sync_session.dart';
 import 'package:busybuddy/core/models/models.dart';
 import 'package:busybuddy/core/providers/core_providers.dart';
+import 'package:busybuddy/core/providers/license_provider.dart';
 import 'package:busybuddy/core/theme/app_theme.dart';
 import 'package:busybuddy/features/auth/screens/login_screen.dart';
 import 'package:busybuddy/features/auth/screens/syncing_screen.dart';
@@ -20,6 +22,7 @@ import 'package:busybuddy/features/sync/screens/rejected_screen.dart';
 import 'package:busybuddy/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'test_db.dart';
@@ -129,6 +132,35 @@ class FakeProfileDao extends BusinessProfileDao {
 
 const shop = BusinessProfile(id: 'shop-1', name: 'Shop', type: BusinessType.general);
 
+final _t0 = DateTime.utc(2026, 12, 1, 9);
+
+/// The license of a device with the stored [kind], [day] days after its first
+/// launch.
+LicenseStatus licenseStatus(LicenseKind kind, {int day = 0, bool signedIn = false}) => LicenseStatus(
+    kind: kind, trialEndsAt: _t0.add(trialLength), now: _t0.add(Duration(days: day)), signedIn: signedIn);
+
+/// A license in memory: loading while [kind] is null. Records [markStaff].
+class FakeLicense extends StateNotifier<AsyncValue<LicenseStatus>> implements LicenseNotifier {
+  FakeLicense(LicenseKind? kind, {int day = 0})
+      : super(kind == null ? const AsyncValue.loading() : AsyncValue.data(licenseStatus(kind, day: day)));
+
+  var staffMarks = 0;
+
+  void set(LicenseKind kind, {int day = 0}) => state = AsyncValue.data(licenseStatus(kind, day: day));
+
+  @override
+  Future<void> markStaff() async {
+    staffMarks++;
+    set(LicenseKind.staff);
+  }
+
+  @override
+  Future<void> refresh() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   group('active shop', () {
     useTestDatabase();
@@ -231,11 +263,14 @@ void main() {
     late FakeAuth auth;
     late FakeProfileDao dao;
     late StreamController<SyncState> status;
+    // A device that had an account (kind none): signed out, it needs /login.
+    late FakeLicense license;
 
     setUp(() {
       auth = FakeAuth();
       dao = FakeProfileDao();
       status = StreamController<SyncState>();
+      license = FakeLicense(LicenseKind.none);
     });
     tearDown(() => status.close());
 
@@ -245,6 +280,7 @@ void main() {
           authRepositoryProvider.overrideWithValue(auth),
           businessProfileDaoProvider.overrideWithValue(dao),
           syncStateProvider.overrideWith((_) => status.stream),
+          licenseProvider.overrideWith((_) => license),
         ],
         child: const BusyBuddyApp(),
       ));
@@ -258,7 +294,7 @@ void main() {
       }
     }
 
-    testWidgets('signed out shows the login screen', (tester) async {
+    testWidgets('an account device signed out shows the login screen', (tester) async {
       await pumpApp(tester);
       expect(find.byType(LoginScreen), findsOneWidget);
     });
@@ -345,6 +381,8 @@ void main() {
       await settle(tester);
       expect(auth.joined, ['GOOD']);
       expect(find.text('You joined the shop'), findsOneWidget);
+      // A staff device at once: no trial, no license of its own.
+      expect(license.staffMarks, 1);
 
       // The next sync delivers the shop, and the router leaves the screen.
       dao.profile = shop;
@@ -364,6 +402,7 @@ void main() {
           authRepositoryProvider.overrideWithValue(auth),
           businessProfileDaoProvider.overrideWithValue(dao),
           syncStateProvider.overrideWith((_) => status.stream),
+          licenseProvider.overrideWith((_) => license),
           unsentCountProvider.overrideWithValue(2),
           unsentChangesProvider.overrideWith((_) async => const []),
         ],
