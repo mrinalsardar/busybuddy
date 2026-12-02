@@ -261,6 +261,21 @@ void main() {
       ]);
     });
 
+    test('an edit and a removal queued before the shop was dropped from the device are refused', () async {
+      await (await DatabaseHelper().database).execute('DELETE FROM ps_data__shop_member');
+      server.rows = (s) => [];
+
+      await upload();
+
+      expect(await queueEmpty(), isTrue);
+      final errors = await (await DatabaseHelper().database)
+          .getAll('SELECT table_name, op, code FROM upload_error ORDER BY table_name');
+      expect(errors.map((e) => (e['table_name'], e['op'], e['code'])), [
+        ('customer', 'DELETE', '42501'),
+        ('product', 'PATCH', '42501'),
+      ]);
+    });
+
     test('a member whose row another device removed records nothing', () async {
       server.rows = (s) => s.path == 'shop_member' ? [{'profile_id': profile.id}] : [];
 

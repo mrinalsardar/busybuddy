@@ -277,21 +277,21 @@ class SupabaseConnector extends PowerSyncBackendConnector {
   /// hides the rows of a shop the user is no longer a member of, so the server
   /// reports no error and the change would be lost unseen. If a shop on this
   /// device is no longer the user's online, this throws a refusal (`42501`),
-  /// so the change is recorded. Otherwise another device removed the row, and
+  /// so the change is recorded; so is a device with no shop left while the user
+  /// has none online either (the shop was already dropped here). Otherwise another device removed the row, and
   /// the change has nothing left to do.
   Future<void> _checkAccess(PowerSyncDatabase database, String authorization, String ownerId) async {
     final local = {
       for (final r in await database.getAll('SELECT profile_id FROM shop_member WHERE user_id = ?', [ownerId]))
         r['profile_id'] as String,
     };
-    if (local.isEmpty) return;
     final List<dynamic> online = await client
         .from('shop_member')
         .select('profile_id')
         .eq('user_id', ownerId)
         .setHeader('Authorization', authorization);
     final shops = {for (final r in online) (r as Map)['profile_id']};
-    if (local.every(shops.contains)) return;
+    if (shops.isNotEmpty && local.every(shops.contains)) return;
     throw const PostgrestException(message: 'You no longer have access to this shop', code: '42501');
   }
 
