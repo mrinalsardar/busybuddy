@@ -253,7 +253,7 @@ After `supabase db reset` or `supabase stop --no-backup`, repeat steps 2 and 3 (
 
 **Testing a forced sign-out.** `jwt_expiry` in `supabase/config.toml` is 3600 seconds, so a revoked session shows up in the app only after up to an hour. For a test, change it to `jwt_expiry = 60` before step 1 and do not commit that change. Then `delete from auth.sessions` (through `docker exec supabase_db_busybuddy psql -U postgres -c "delete from auth.sessions"`) signs the app out within about a minute.
 
-The server side is described in [`supabase/README.md`](supabase/README.md): schema, access rules, server functions, the upload contract and the sync rules. The sync rules are in [`powersync/sync-rules.yaml`](powersync/sync-rules.yaml), with one bucket per shop. The CLI prints that all local services bind to `0.0.0.0` and use shared default keys and passwords, so run this stack only on a network you trust. For a hosted PowerSync instance, follow the [hosted setup guide](docs/hosted-setup.md): `config.local.yaml` is for the local stack only.
+The server side is described in [`supabase/README.md`](supabase/README.md): schema, access rules, server functions, the upload contract and the sync rules. The sync rules are in [`powersync/sync-rules.yaml`](powersync/sync-rules.yaml), with buckets per shop. The CLI prints that all local services bind to `0.0.0.0` and use shared default keys and passwords, so run this stack only on a network you trust. For a hosted PowerSync instance, follow the [hosted setup guide](docs/hosted-setup.md): `config.local.yaml` is for the local stack only.
 
 ### Deploy to qa and prd
 

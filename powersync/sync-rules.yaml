@@ -5,6 +5,13 @@
 # Tables are replicated from the `powersync` publication created in
 # supabase/migrations. shop_invite is not synced (reached only through the
 # create_invite / join_shop functions).
+#
+# Cost prices are for the owner only: product and sale_item sync from the
+# shop_owner bucket to owners with every column, and from the shop_staff bucket
+# to staff without cost_price_minor (the app reads a missing cost as 0). A user
+# has one role in a shop, so each row reaches a device from one bucket only.
+# The shop_staff queries list their columns: add a new column of these
+# tables there too.
 bucket_definitions:
   shop:
     parameters: select profile_id from shop_member where user_id = request.user_id()
@@ -12,13 +19,21 @@ bucket_definitions:
       - select * from business_profile where id = bucket.profile_id
       # shop_member has a composite primary key; PowerSync needs a text id.
       - select profile_id || ':' || user_id as id, profile_id, user_id, role, created_at from shop_member where profile_id = bucket.profile_id
-      - select * from product where profile_id = bucket.profile_id
       - select * from product_variant where profile_id = bucket.profile_id
       - select * from customer where profile_id = bucket.profile_id
       - select * from sale where profile_id = bucket.profile_id
-      - select * from sale_item where profile_id = bucket.profile_id
       - select * from expense where profile_id = bucket.profile_id
       - select * from supplier where profile_id = bucket.profile_id
       - select * from stock_movement where profile_id = bucket.profile_id
       - select * from stock_alert where profile_id = bucket.profile_id
       - select * from code_conflict where profile_id = bucket.profile_id
+  shop_owner:
+    parameters: select profile_id from shop_member where user_id = request.user_id() and role = 'owner'
+    data:
+      - select * from product where profile_id = bucket.profile_id
+      - select * from sale_item where profile_id = bucket.profile_id
+  shop_staff:
+    parameters: select profile_id from shop_member where user_id = request.user_id() and role = 'staff'
+    data:
+      - select id, profile_id, name, sku, barcode, price_minor, category, stock_qty, low_stock_threshold, expiry_date, image_path, archived, created_at, updated_at from product where profile_id = bucket.profile_id
+      - select id, sale_id, profile_id, product_id, product_name, variant_id, qty, unit_price_minor from sale_item where profile_id = bucket.profile_id
