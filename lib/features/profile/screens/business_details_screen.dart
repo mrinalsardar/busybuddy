@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 import '../../../core/models/business_profile.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/providers/license_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
@@ -224,7 +225,7 @@ class _BusinessDetailsScreenState extends ConsumerState<BusinessDetailsScreen> {
                   width: double.infinity,
                   height: 56,
                   child: ElevatedButton(
-                    onPressed: _saving ? null : _save,
+                    onPressed: _saving || !ref.watch(canWriteProvider) ? null : _save,
                     child: _saving
                         ? SizedBox(
                             width: 24,

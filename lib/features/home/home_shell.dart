@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/plural.dart';
+import '../license/widgets/read_only_banner.dart';
 import '../sync/providers/rejected_providers.dart';
 
 /// Bottom‐nav shell that wraps all main tabs.
@@ -34,6 +35,7 @@ class HomeShell extends StatelessWidget {
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          const ReadOnlyBanner(),
           const _RejectedBanner(),
           Container(
         decoration: BoxDecoration(

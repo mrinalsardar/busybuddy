@@ -18,7 +18,7 @@ class ProductVariantDao extends BaseDao<ProductVariant> {
   /// stockQty; the product's stock becomes the variant total.
   @override
   Future<int> insert(ProductVariant item) async {
-    await (await db).writeTransaction((tx) async {
+    await writeTx((tx) async {
       await insertRow(tx, tableName, {...item.toMap(), 'stock_qty': 0});
       await syncVariantStockTotal(tx, item.productId);
       if (item.stockQty != 0) {
@@ -37,7 +37,7 @@ class ProductVariantDao extends BaseDao<ProductVariant> {
   /// `correction` stock movement with the counted number).
   @override
   Future<int> update(ProductVariant item, String id) async {
-    return (await db).writeTransaction((tx) async {
+    return writeTx((tx) async {
       final row = await tx.getOptional('SELECT stock_qty FROM product_variant WHERE id = ?', [id]);
       if (row == null) return 0;
       await updateRow(tx, tableName, id, item.toMap()..remove('stock_qty'));
@@ -58,7 +58,7 @@ class ProductVariantDao extends BaseDao<ProductVariant> {
   /// Deletes a variant; sale items keep their line with no variant.
   @override
   Future<int> delete(String id) async {
-    return (await db).writeTransaction((tx) => deleteVariantRow(tx, id));
+    return writeTx((tx) => deleteVariantRow(tx, id));
   }
 
   Future<List<ProductVariant>> getByProduct(String productId) async {

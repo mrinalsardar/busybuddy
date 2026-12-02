@@ -11,6 +11,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
 import '../../../core/utils/plural.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/providers/license_provider.dart';
 import '../../inventory/providers/inventory_providers.dart';
 import '../providers/sales_providers.dart';
 
@@ -65,6 +66,7 @@ class _ProductPicker extends ConsumerWidget {
     final allowOversell =
         ref.watch(activeProfileProvider).value?.allowOversell ?? false;
     final variantStock = _hasVariantInStock(ref.watch(shopStockProvider).value);
+    final canWrite = ref.watch(canWriteProvider);
 
     return productsAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -111,7 +113,7 @@ class _ProductPicker extends ConsumerWidget {
                   imagePath: p.imagePath,
                   priceMinor: p.priceMinor,
                   // A variant total of 0 or less can hide a variant in stock.
-                  canSell: allowOversell || (variantStock[p.id] ?? p.stockQty > 0),
+                  canSell: canWrite && (allowOversell || (variantStock[p.id] ?? p.stockQty > 0)),
                   money: money,
                   onTap: () => _addToCart(context, ref, p),
                 );
@@ -406,7 +408,7 @@ class _CartPanel extends ConsumerWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 24, vertical: 8),
                         ),
-                        onPressed: cart.items.isEmpty || cart.isCheckingOut
+                        onPressed: cart.items.isEmpty || cart.isCheckingOut || !ref.watch(canWriteProvider)
                             ? null
                             : () async {
                                 try {

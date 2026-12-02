@@ -39,7 +39,7 @@ class SaleDao extends BaseDao<Sale> {
   /// Deletes a sale and its line items.
   @override
   Future<int> delete(String id) async {
-    return (await db).writeTransaction((tx) async {
+    return writeTx((tx) async {
       await tx.execute('DELETE FROM sale_item WHERE sale_id = ?', [id]);
       return deleteRow(tx, tableName, id);
     });
@@ -60,8 +60,7 @@ class SaleDao extends BaseDao<Sale> {
     for (final item in items) {
       itemDao.validate(item);
     }
-    final db = await this.db;
-    await db.writeTransaction((tx) async {
+    await writeTx((tx) async {
       final profile = await tx.getOptional(
           'SELECT allow_oversell FROM business_profile WHERE id = ?', [sale.profileId]);
       final allowOversell = profile?['allow_oversell'] == 1;

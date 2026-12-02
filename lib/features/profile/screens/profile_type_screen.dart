@@ -2,11 +2,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/providers/license_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/models/business_profile.dart';
 import '../../../core/utils/plural.dart';
 import '../../auth/sign_out.dart';
+import '../../license/widgets/read_only_banner.dart';
 import '../../sync/providers/rejected_providers.dart';
 
 /// First onboarding screen — choose your business type.
@@ -18,7 +20,9 @@ class ProfileTypeScreen extends ConsumerWidget {
     final signedIn = ref.watch(authProvider) != null;
     final lostShop = ref.watch(lostShopProvider);
     final unsaved = signedIn ? ref.watch(unsentCountProvider) : 0;
+    final canWrite = ref.watch(canWriteProvider);
     return Scaffold(
+      bottomNavigationBar: const ReadOnlyBanner(licensePath: '/onboarding/license'),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -93,9 +97,15 @@ class ProfileTypeScreen extends ConsumerWidget {
                   crossAxisSpacing: 16,
                   childAspectRatio: 1.05,
                   children: BusinessType.values.map((type) {
-                    return _BusinessTypeCard(
-                      type: type,
-                      onTap: () => context.go('/onboarding/details/${type.name}'),
+                    return IgnorePointer(
+                      ignoring: !canWrite,
+                      child: Opacity(
+                        opacity: canWrite ? 1 : 0.4,
+                        child: _BusinessTypeCard(
+                          type: type,
+                          onTap: () => context.go('/onboarding/details/${type.name}'),
+                        ),
+                      ),
                     );
                   }).toList(),
                 ),

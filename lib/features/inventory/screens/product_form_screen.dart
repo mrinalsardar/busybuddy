@@ -15,6 +15,7 @@ import '../../../core/images/product_image_store.dart';
 import '../../../core/models/product.dart';
 import '../../../core/models/product_variant.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/providers/license_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
@@ -439,7 +440,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
           if (_isEdit)
             IconButton(
               icon: Icon(Icons.delete_outline_rounded, color: context.colors.error),
-              onPressed: _delete,
+              onPressed: ref.watch(canWriteProvider) ? _delete : null,
             ),
         ],
       ),
@@ -662,7 +663,7 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> {
                 width: double.infinity,
                 height: 56,
                 child: ElevatedButton(
-                  onPressed: _saving ? null : _save,
+                  onPressed: _saving || !ref.watch(canWriteProvider) ? null : _save,
                   child: _saving
                       ? SizedBox(
                           width: 24,

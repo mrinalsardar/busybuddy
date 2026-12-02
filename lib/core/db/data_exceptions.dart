@@ -43,3 +43,12 @@ class DuplicateCodeException extends DataException {
 class RecordInUseException extends DataException {
   const RecordInUseException(super.message);
 }
+
+/// A write to shop data was attempted while the device is read-only (the trial
+/// has ended and there is no license). Nothing is written. The UI disables its
+/// write actions, so this is the backstop; reads keep working.
+class ReadOnlyException extends DataException {
+  const ReadOnlyException()
+      : super('Read-only: your free trial has ended. You can still view your data. '
+            'Open Settings > License to continue recording changes.');
+}

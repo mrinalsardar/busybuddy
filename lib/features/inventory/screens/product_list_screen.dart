@@ -6,6 +6,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/money.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/providers/license_provider.dart';
 import '../providers/inventory_providers.dart';
 
 class _SearchField extends ConsumerStatefulWidget {
@@ -67,6 +68,7 @@ class ProductListScreen extends ConsumerWidget {
     final search = ref.watch(inventorySearchProvider);
     final category = ref.watch(inventoryCategoryFilterProvider);
     final avgPrices = ref.watch(avgSellingPriceProvider).value ?? const {};
+    final canWrite = ref.watch(canWriteProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -102,7 +104,7 @@ class ProductListScreen extends ConsumerWidget {
                     );
                   }
                   return _EmptyState(
-                    onAdd: () => context.go('/inventory/add'),
+                    onAdd: canWrite ? () => context.go('/inventory/add') : null,
                   );
                 }
                 return RefreshIndicator(
@@ -136,7 +138,7 @@ class ProductListScreen extends ConsumerWidget {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.go('/inventory/add'),
+        onPressed: canWrite ? () => context.go('/inventory/add') : null,
         icon: const Icon(Icons.add_rounded),
         label: const Text('Add Product'),
       ),
@@ -378,7 +380,7 @@ class _NoMatchState extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  final VoidCallback onAdd;
+  final VoidCallback? onAdd;
   const _EmptyState({required this.onAdd});
 
   @override

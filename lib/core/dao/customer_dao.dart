@@ -14,7 +14,7 @@ class CustomerDao extends BaseDao<Customer> {
   /// Deletes a customer; their sales stay, with no customer.
   @override
   Future<int> delete(String id) async {
-    return (await db).writeTransaction((tx) async {
+    return writeTx((tx) async {
       await tx.execute('UPDATE sale SET customer_id = NULL WHERE customer_id = ?', [id]);
       return deleteRow(tx, tableName, id);
     });

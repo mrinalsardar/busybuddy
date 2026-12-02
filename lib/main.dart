@@ -78,14 +78,34 @@ Future<({AuthRepository auth, ProductImageStore images})?> _initAuth() async {
   return (auth: SupabaseAuthRepository(client, sync: sync), images: images);
 }
 
-class BusyBuddyApp extends ConsumerWidget {
+class BusyBuddyApp extends ConsumerStatefulWidget {
   const BusyBuddyApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BusyBuddyApp> createState() => _BusyBuddyAppState();
+}
+
+class _BusyBuddyAppState extends ConsumerState<BusyBuddyApp> {
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () => ref.read(licenseProvider.notifier).refresh());
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
-    // Starts the trial on the first launch. Nothing is gated on it yet.
-    ref.watch(licenseProvider);
+    // Starts the trial on the first launch. Watching canWrite also keeps the
+    // DAOs' read-only backstop in step with the license.
+    ref.watch(canWriteProvider);
 
     return MaterialApp.router(
       title: 'BusyBuddy',

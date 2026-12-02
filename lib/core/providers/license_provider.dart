@@ -7,15 +7,20 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../db/database_helper.dart';
 import '../db/license_state.dart';
+import '../db/write_guard.dart';
 import '../models/models.dart';
 import 'core_providers.dart';
 
-/// What the app knows of this device's license at one moment. Nothing blocks on
-/// it yet: later phases gate the app on [hasAccess].
+/// What the app knows of this device's license at one moment. [canWrite]
+/// decides read-only mode (see [canWriteProvider]).
 class LicenseStatus {
-  const LicenseStatus({required this.kind, required this.trialEndsAt, required this.now});
+  const LicenseStatus(
+      {required this.kind, required this.trialEndsAt, required this.now, this.signedIn = false});
 
   final LicenseKind kind;
+
+  /// A backend account is signed in on this device.
+  final bool signedIn;
 
   /// First launch + 15 days. Only meaningful while [kind] is trial.
   final DateTime trialEndsAt;
@@ -44,6 +49,20 @@ class LicenseStatus {
   /// May use the app fully: licensed, or in a running trial. A device of kind
   /// none has no access of its own; a later phase decides what that means.
   bool get hasAccess => isLicensed || (isTrial && !trialExpired);
+
+  /// Signed in to a backend account with no license row of its own (an install
+  /// from before licensing, or a new account). Placeholder until the server
+  /// gates entitlement for signed-in shops (later phases 8-9): such a device is
+  /// not read-only, since a backend build always needs sign-in and has no trial.
+  bool get signedInPendingEntitlement => kind == LicenseKind.none && signedIn;
+
+  /// May record sales and change shop data. Otherwise the app is read-only:
+  /// everything can be viewed, nothing written. Read-only: an ended trial, and
+  /// kind none on a device with no account.
+  ///
+  /// Hook for the later subscription-lapse rule: a lapsed subscription gets a
+  /// grace period and then goes read-only. Add it here (it is not implemented).
+  bool get canWrite => hasAccess || signedInPendingEntitlement;
 }
 
 /// Test aid for debug and dev builds: sets the kind or moves the trial clock
@@ -116,9 +135,10 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
   StreamSubscription<Object?>? _changes;
   LicenseDebugOverride _override = const LicenseDebugOverride();
   Future<void> _tail = Future.value();
+  Timer? _trialEnd;
 
-  /// Reads the clock again and re-judges the trial. Call when the app returns
-  /// to the foreground, since the trial ends while it runs.
+  /// Reads the clock again and re-judges the trial. Called when the app
+  /// returns to the foreground, since the trial ends while it runs.
   Future<void> refresh() => _enqueue(() async {
         final db = await DatabaseHelper().database;
         _stored = await LicenseStore.load(db, _clock(), signedIn: signedIn());
@@ -150,6 +170,7 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
   @override
   void dispose() {
     _changes?.cancel();
+    _trialEnd?.cancel();
     super.dispose();
   }
 
@@ -183,11 +204,17 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
     final stored = _stored;
     if (stored == null || !mounted) return;
     final over = _allowOverride ? _override : const LicenseDebugOverride();
-    state = AsyncValue.data(LicenseStatus(
+    final status = LicenseStatus(
       kind: over.kind ?? stored.kind,
       trialEndsAt: stored.trialEndsAt,
       now: stored.effectiveNow(_clock().toUtc()).add(over.shift),
-    ));
+      signedIn: signedIn(),
+    );
+    state = AsyncValue.data(status);
+    _trialEnd?.cancel();
+    _trialEnd = status.isTrial && !status.trialExpired
+        ? Timer(status.trialEndsAt.difference(status.now), _publish)
+        : null;
   }
 
   // One step at a time, so a staff mark cannot interleave with a load.
@@ -199,3 +226,17 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
     return result.catchError((Object _) {});
   }
 }
+
+/// The one answer to "may this device write shop data?", read by the UI to
+/// disable write actions and kept in [WriteGuard] for the DAOs' backstop.
+///
+/// True while the license is loading or unreadable (it loads from the local
+/// database at startup, and a device that cannot read it cannot be told apart
+/// from a licensed one), and for a licensed device or running trial. False for
+/// an ended trial and for kind none on a device with no account (see
+/// [LicenseStatus.canWrite]).
+final canWriteProvider = Provider<bool>((ref) {
+  final canWrite = ref.watch(licenseProvider).value?.canWrite ?? true;
+  WriteGuard.allowed = canWrite;
+  return canWrite;
+});

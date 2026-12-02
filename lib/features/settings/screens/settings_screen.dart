@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/auth/auth_repository.dart';
 import '../../../core/models/business_profile.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../../core/providers/license_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_mode_provider.dart';
 import '../../../core/utils/plural.dart';
@@ -84,6 +85,7 @@ class SettingsScreen extends ConsumerWidget {
     final isOwner = ref.watch(isOwnerProvider);
     final signedIn = ref.watch(authProvider) != null;
     final unsaved = ref.watch(unsentCountProvider);
+    final canWrite = ref.watch(canWriteProvider);
     if (profile == null) return const Scaffold();
 
     return Scaffold(
@@ -127,7 +129,7 @@ class SettingsScreen extends ConsumerWidget {
             subtitle: const Text(
                 'On: stock can go negative. Off: a sale is blocked when stock runs out.'),
             value: profile.allowOversell,
-            onChanged: isOwner
+            onChanged: isOwner && canWrite
                 ? (v) => _save(context, ref, profile.copyWith(allowOversell: v))
                 : null,
           ),
@@ -147,6 +149,7 @@ class SettingsScreen extends ConsumerWidget {
                 leading: const Icon(Icons.person_add_alt_1_rounded),
                 title: const Text('Invite staff'),
                 subtitle: const Text('Create a code a staff member enters to join this shop.'),
+                enabled: canWrite,
                 onTap: () => _invite(context, ref, profile),
               ),
               ListTile(
@@ -169,6 +172,16 @@ class SettingsScreen extends ConsumerWidget {
               onTap: () => confirmSignOut(context, ref),
             ),
           ],
+          const SizedBox(height: 16),
+          _section(context, 'License'),
+          ListTile(
+            key: const Key('licenseTile'),
+            leading: const Icon(Icons.verified_user_outlined),
+            title: const Text('License'),
+            subtitle: Text(canWrite ? 'Trial days left and license options' : 'Read-only'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => context.go('/settings/license'),
+          ),
         ],
       ),
     );

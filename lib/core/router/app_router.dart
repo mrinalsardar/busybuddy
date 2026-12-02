@@ -13,6 +13,7 @@ import '../../features/inventory/screens/product_list_screen.dart';
 import '../../features/inventory/screens/product_form_screen.dart';
 import '../../features/sales/screens/pos_screen.dart';
 import '../../features/sales/screens/sale_history_screen.dart';
+import '../../features/license/screens/license_screen.dart';
 import '../../features/settings/screens/settings_screen.dart';
 import '../../features/settings/screens/staff_screen.dart';
 import '../../features/sync/screens/rejected_screen.dart';
@@ -80,6 +81,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, _) => const ProfileTypeScreen(),
         routes: [
           GoRoute(path: 'join', builder: (_, _) => const JoinShopScreen()),
+          GoRoute(path: 'license', builder: (_, _) => const LicenseScreen(backPath: '/onboarding')),
           // Changes left from a shop the user no longer has access to.
           GoRoute(path: 'rejected', builder: (_, _) => const RejectedScreen(backPath: '/onboarding')),
           GoRoute(
@@ -133,6 +135,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
             routes: [
               GoRoute(path: 'staff', builder: (_, _) => const StaffScreen()),
+              GoRoute(path: 'license', builder: (_, _) => const LicenseScreen()),
               GoRoute(
                 path: 'rejected',
                 builder: (_, _) => const RejectedScreen(),
