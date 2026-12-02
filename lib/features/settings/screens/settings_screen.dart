@@ -180,7 +180,7 @@ class SettingsScreen extends ConsumerWidget {
               key: const Key('exportTile'),
               leading: const Icon(Icons.ios_share_rounded),
               title: const Text('Export data'),
-              subtitle: const Text('Sales, stock and expenses as CSV files.'),
+              subtitle: const Text('Sales, stock, expenses, customers and suppliers as CSV files.'),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => context.go('/settings/export'),
             ),

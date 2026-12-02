@@ -31,9 +31,11 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
   List<ExportFile>? _done;
   Object? _error;
 
-  Future<void> _run() async {
+  Future<void> _run(BuildContext buttonContext) async {
     final profile = ref.read(activeProfileProvider).value;
     if (profile == null || _running) return;
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
     setState(() {
       _running = true;
       _done = null;
@@ -53,7 +55,7 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
       });
       if (!mounted) return;
       setState(() => _done = files);
-      await ref.read(shareCsvFilesProvider)(files);
+      await ref.read(shareCsvFilesProvider)(files, origin);
     } catch (e) {
       if (mounted) setState(() => _error = e);
     } finally {
@@ -92,11 +94,13 @@ class _ExportScreenState extends ConsumerState<ExportScreen> {
                   'shop\'s currency. It works even when the app is read-only.',
                 ),
                 const SizedBox(height: 16),
-                FilledButton.icon(
-                  key: const Key('exportButton'),
-                  onPressed: _running ? null : _run,
-                  icon: const Icon(Icons.ios_share_rounded),
-                  label: Text(_done == null ? 'Export CSV files' : 'Export again'),
+                Builder(
+                  builder: (buttonContext) => FilledButton.icon(
+                    key: const Key('exportButton'),
+                    onPressed: _running ? null : () => _run(buttonContext),
+                    icon: const Icon(Icons.ios_share_rounded),
+                    label: Text(_done == null ? 'Export CSV files' : 'Export again'),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 if (_running) ...[

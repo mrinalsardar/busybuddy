@@ -60,7 +60,7 @@ class LicenseScreen extends ConsumerWidget {
                 key: const Key('licenseExport'),
                 leading: const Icon(Icons.ios_share_rounded),
                 title: const Text('Export your data'),
-                subtitle: const Text('Save your sales, stock and expenses as CSV files.'),
+                subtitle: const Text('Save your sales, stock, expenses, customers and suppliers as CSV files.'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => context.go('/settings/export'),
               ),

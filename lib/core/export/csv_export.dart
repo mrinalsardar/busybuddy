@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -24,12 +25,14 @@ class ExportFile {
 /// Reports which file is being written and how many rows it has so far.
 typedef ExportProgress = void Function(String label, int rows);
 
-/// Opens the system share sheet with [files]. Replaced in tests.
-typedef ShareCsvFiles = Future<void> Function(List<ExportFile> files);
+/// Opens the system share sheet with [files], anchored at [origin] (the
+/// button's global rect; the iPad popover requires one). Replaced in tests.
+typedef ShareCsvFiles = Future<void> Function(List<ExportFile> files, Rect? origin);
 
-Future<void> shareCsvFiles(List<ExportFile> files) async {
+Future<void> shareCsvFiles(List<ExportFile> files, Rect? origin) async {
   await SharePlus.instance.share(ShareParams(
     subject: 'BusyBuddy data export',
+    sharePositionOrigin: origin,
     files: [for (final f in files) XFile(f.path, mimeType: 'text/csv')],
   ));
 }

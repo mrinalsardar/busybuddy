@@ -255,8 +255,12 @@ void main() {
 
   group('screens', () {
     final shared = <List<ExportFile>>[];
+    final origins = <Rect?>[];
 
-    setUp(shared.clear);
+    setUp(() {
+      shared.clear();
+      origins.clear();
+    });
 
     Widget app(Widget home, {required LicenseStatus status, required bool isOwner, CsvExporter? exporter}) {
       final router = GoRouter(routes: [
@@ -273,7 +277,10 @@ void main() {
           shopRoleProvider.overrideWith((_) async => isOwner ? ShopRole.owner : ShopRole.staff),
           authRepositoryProvider.overrideWithValue(FakeAuth(enabled: false)),
           unsentCountProvider.overrideWithValue(0),
-          shareCsvFilesProvider.overrideWithValue((files) async => shared.add(files)),
+          shareCsvFilesProvider.overrideWithValue((files, origin) async {
+            shared.add(files);
+            origins.add(origin);
+          }),
           if (exporter != null) csvExporterProvider.overrideWithValue(exporter),
         ],
         child: MaterialApp.router(theme: AppTheme.lightTheme, routerConfig: router),
@@ -307,6 +314,8 @@ void main() {
 
       expect(shared, hasLength(1));
       expect(shared.single.map((f) => f.label), ['Sales']);
+      // The share sheet is anchored at the button (the iPad popover needs it).
+      expect(origins.single, tester.getRect(find.byKey(const Key('exportButton'))));
       expect(find.byKey(const Key('exportDone')), findsOneWidget);
       expect(find.byKey(const Key('exportProgress')), findsNothing);
     });
