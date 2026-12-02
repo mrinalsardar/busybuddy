@@ -43,14 +43,17 @@ class Sent {
 
 /// A Supabase server that records requests. [reply] can return an error
 /// (or throw, for a network error); null means success. [rows] gives the rows
-/// a successful table request returns: by default an edit or removal matches
-/// its row, and the user is a member of [profile].
+/// a successful table request returns: by default an insert adds its row, an
+/// edit or removal matches its row, and the user is a member of [profile].
 class FakeSupabase {
   final sent = <Sent>[];
   ({String code, int status})? Function(Sent request) reply = (_) => null;
   List<Map<String, Object?>> Function(Sent request) rows = (s) => switch (s.path) {
         'shop_member' => [
             {'profile_id': profile.id},
+          ],
+        _ when s.method == 'POST' && s.body is Map => [
+            {'id': (s.body as Map)['id']},
           ],
         _ => [
             if (s.query['id'] case final id?) {'id': id.replaceFirst('eq.', '')},
@@ -209,6 +212,68 @@ void main() {
     expect(server.to('product').map((s) => s.method), ['POST', 'POST', 'PATCH']);
     expect(server.to('stock_movement'), hasLength(4));
     expect(await queueEmpty(), isTrue);
+  });
+
+  test('a new product uploads as an insert that ignores an existing id, then an update if it existed', () async {
+    await upload();
+
+    final inserts = server.to('product');
+    expect(inserts.map((s) => (s.method, (s.body as Map)['id'])), [('POST', plain.id), ('POST', shoe.id)]);
+    for (final s in inserts) {
+      expect(s.prefer, contains('resolution=ignore-duplicates'));
+      expect(s.query['on_conflict'], 'id');
+      expect((s.body as Map)['price_minor'], isNotNull);
+    }
+
+    // A product the server already has (a retried upload, say): the insert
+    // adds nothing, so the row is sent as an update.
+    server.sent.clear();
+    server.rows = (s) => s.method == 'POST' ? [] : [{'id': plain.id}];
+    await (await DatabaseHelper().database).execute(
+        'INSERT OR REPLACE INTO product (id, profile_id, name, price_minor, cost_price_minor, stock_qty, archived) '
+        'VALUES (?, ?, ?, ?, ?, ?, 0)',
+        [plain.id, profile.id, 'Laces', 12000, 300, 10]);
+    await upload();
+
+    expect(server.to('product').map((s) => s.method), ['POST', 'PATCH']);
+    final update = server.to('product').last;
+    expect(update.query['id'], 'eq.${plain.id}');
+    expect((update.body as Map)['price_minor'], 12000);
+    expect((update.body as Map).containsKey('stock_qty'), isFalse);
+    expect(await queueEmpty(), isTrue);
+    expect(await (await DatabaseHelper().database).getAll('SELECT * FROM upload_error'), isEmpty);
+  });
+
+  test('changes the server refuses to staff, queued by an older app, are recorded as not saved online', () async {
+    final db = await DatabaseHelper().database;
+    await db.execute(
+        "INSERT INTO expense (id, profile_id, amount_minor, date, created_at) "
+        "VALUES ('expense-1', ?, 500, '2026-11-22', ?)",
+        [profile.id, '2026-11-22T09:00:00.000Z']);
+    await sell(plain);
+    await upload();
+    server.sent.clear();
+    // What older builds could queue, and the server now refuses for staff
+    // with 42501 (supabase/migrations/20261204000000_staff_permissions.sql).
+    await db.execute("UPDATE sale SET total_minor = 1 WHERE id = 'sale-1'");
+    await db.execute("DELETE FROM sale_item WHERE id = 'sale-1-item'");
+    await db.execute("DELETE FROM expense WHERE id = 'expense-1'");
+    await db.execute('DELETE FROM product WHERE id = ?', [shoe.id]);
+    await CustomerDao().insert(const Customer(id: 'customer-1', profileId: 'profile-1', name: 'Asha'));
+    server.reply = (s) => s.method == 'PATCH' || s.method == 'DELETE' ? (code: '42501', status: 403) : null;
+
+    await upload();
+
+    expect(await queueEmpty(), isTrue);
+    final errors = await db.getAll('SELECT table_name, op, row_id, code FROM upload_error ORDER BY table_name');
+    expect(errors.map((e) => (e['table_name'], e['op'], e['row_id'], e['code'])), [
+      ('expense', 'DELETE', 'expense-1', '42501'),
+      ('product', 'DELETE', shoe.id, '42501'),
+      ('sale', 'PATCH', 'sale-1', '42501'),
+      ('sale_item', 'DELETE', 'sale-1-item', '42501'),
+    ]);
+    // A later change still uploads.
+    expect(server.to('customer').single.method, 'POST');
   });
 
   test('a permanent error is recorded and does not block later changes', () async {

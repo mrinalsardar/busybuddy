@@ -75,10 +75,12 @@ select is((select count(*)::int from sale_item where sale_id = 's1'), 1, 'retry 
 select is((select count(*)::int from sale), 2, 'retry adds no sale');
 select is((select count(*)::int from stock_movement where sale_id = 's1'), 1, 'retry adds no movement');
 
--- A sale movement the device already uploaded under the item's id is not
--- applied a second time by record_sale.
+-- A sale movement already stored under the item's id (from before direct
+-- sale movements were refused) is not applied a second time by record_sale.
+reset role;
 insert into stock_movement (id, profile_id, product_id, delta, reason)
   values ('sale:s13i1', 'shop-a', 'p1', -1, 'sale');
+set local role authenticated;
 select is((select stock_qty from product where id = 'p1'), 2::bigint, 'the uploaded movement is applied');
 do $$ begin
   perform record_sale('{"id":"s13","profile_id":"shop-a"}',

@@ -7,7 +7,7 @@ staff can share one shop.
 - `migrations/`: schema, row-level security, server functions, the
   `powersync` publication, and the product image bucket.
 - `tests/`: pgTAP tests.
-- `../powersync/sync-rules.yaml`: PowerSync sync rules, with one bucket per shop.
+- `../powersync/sync-rules.yaml`: PowerSync sync rules, with buckets per shop.
 
 ## Running locally
 
@@ -78,11 +78,15 @@ creates the role and storage database and runs the service with it (the
 top-level README also shows the manual steps for the Supabase CLI). It holds the local default passwords, so use it for local
 development only.
 
-Sync rules: one bucket per shop. The bucket parameter is each `profile_id` the
-user has in `shop_member`. The bucket holds that shop's `business_profile`,
-`shop_member`, `product`, `product_variant`, `customer`, `sale`, `sale_item`,
-`expense`, `supplier`, `stock_movement`, `stock_alert` and `code_conflict` rows. `shop_invite`
-is not synced.
+Sync rules: buckets per shop. The `shop` bucket's parameter is each
+`profile_id` the user has in `shop_member`. It holds that shop's
+`business_profile`, `shop_member`, `product_variant`, `customer`, `sale`,
+`expense`, `supplier`, `stock_movement`, `stock_alert` and `code_conflict` rows.
+`product` and `sale_item` rows come from a bucket for the user's role in the
+shop, because cost prices are for the owner only: `shop_owner` sends every
+column, `shop_staff` sends them without `cost_price_minor` (the app reads a
+missing cost as 0). `shop_staff` lists its columns, so a new column of these
+tables must be added there too. `shop_invite` is not synced.
 `shop_member` has no single-column key, so it syncs with
 `id = profile_id || ':' || user_id`.
 
@@ -119,11 +123,37 @@ any of the functions below.
 | `business_profile` | select | update | insert (`create_shop`) |
 | `shop_member` | select | | insert (`create_shop`, `join_shop`), delete (`remove_member`) |
 | `shop_invite` | | | all (`create_invite`, `join_shop`, `list_invites`, `revoke_invite`) |
-| `product`, `product_variant`, `customer`, `sale`, `sale_item`, `expense`, `supplier`, `stock_alert`, `code_conflict` | select, insert, update, delete | | |
-| `stock_movement` | select, insert | | |
+| `product` | select, insert, update | delete, setting `cost_price_minor` | |
+| `sale`, `sale_item` | select | insert, update, delete | insert (`record_sale`, for staff) |
+| `expense` | select, insert, update | delete | |
+| `product_variant`, `customer`, `supplier`, `stock_alert`, `code_conflict` | select, insert, update, delete | | |
+| `stock_movement` | select, insert (not `sale`) | | insert `sale` (`record_sale`) |
 
 A direct update of `business_profile` still goes through the currency lock
 (see `update_profile`).
+
+"Staff" below is a member who is not the shop's owner, calling the API (role
+`authenticated`). Writes made inside server functions and foreign-key actions
+are not limited: `record_sale` writes sale lines, and deleting a customer
+clears it from its sales. The rules are in
+`migrations/20261204000000_staff_permissions.sql`:
+
+- A refused staff write raises `42501`, also for an update or delete, which
+  row-level security alone would let match no row. So the app records a
+  change that an older version queued as refused (the "Not saved online"
+  screen) instead of dropping it.
+- Cost prices are the owner's. A staff write of `product.cost_price_minor` is
+  ignored rather than refused, like `stock_qty`, so the rest of the edit
+  applies: a product staff add starts at 0, an edit keeps the cost. Staff
+  sale lines take their cost from the product (see `record_sale`).
+  `sale_item.cost_price_minor` cannot be read through the API by anyone (the
+  owner's devices get it through sync). `product.cost_price_minor` is still
+  readable through the API: the app's earlier versions upload a new product
+  with an upsert, which reads the existing row's cost, so hiding the column
+  waits until every device runs a version that uploads with an insert and an
+  update. The sync rules already keep both cost columns off staff devices.
+- Stock movements: see "Stock ledger" for `created_by` and staff times.
+- Product images: see "Product images".
 
 ## Client write contract
 
@@ -153,9 +183,14 @@ The PowerSync upload connector should map local changes as follows:
 - **Stock count**: a `correction` movement with the counted stock in
   `counted_qty`, and the difference from the device's copy in `delta`.
 - **Profile**: `update_profile`, or a direct update by the owner.
-- **Products, variants, customers, expenses, suppliers**: direct
-  insert/update/delete. Archive products (`archived = 1`) rather than
-  deleting them: a product used in a sale cannot be deleted.
+- **Products**: a new product as an insert that ignores an existing id
+  (`insert ... on conflict (id) do nothing`), then, if it existed, an update.
+  Not an upsert: that reads the existing row's `cost_price_minor`, which the
+  API is to hide from everyone (see "Access rules"). Edits are updates.
+  Archive products (`archived = 1`) rather than deleting them: a product used
+  in a sale cannot be deleted, and only the owner deletes one.
+- **Variants, customers, expenses, suppliers**: direct insert/update/delete.
+  Only the owner deletes an expense.
 
 ## Stock ledger
 
@@ -172,7 +207,8 @@ other way. A row is never updated or deleted.
 | `reason` | `initial`, `restock`, `correction`, `sale` or `conversion`. |
 | `sale_id` | Set on `sale` movements written by `record_sale`. |
 | `applied` | Set by the server: 1 if the movement changed stock when it was recorded, 0 if not (see below). Rows from before this column are 1. |
-| `created_by`, `created_at` | Defaults: the caller and now. `created_at` is the movement's time (see below). |
+| `created_by` | Set by the server: always the caller, whatever the client sends. |
+| `created_at` | The movement's time (see below). Defaults to now. |
 
 The `stock_movement_apply` trigger applies each new row once, before it is
 inserted (a retried id applies nothing). With a `variant_id`, it changes that
@@ -203,11 +239,19 @@ and raises no `stock_alert`. So the stock of a variant, or of a plain product
 since its last conversion, is always the latest applied count or conversion
 plus the applied relative movements recorded at or after it.
 
+Only `record_sale` writes `sale` movements: a direct insert of one is refused
+(`42501`), for the owner too.
+
 Times: a movement's time is its `created_at`, which the device sets. A
 `sale` movement from `record_sale` takes its sale's `created_at`. A time later
 than the moment the server receives the movement is stored as that moment,
 so a device whose clock is ahead cannot make its count hide sales that
-reached the server after it. A clock that is behind cannot be detected: its
+reached the server after it. A staff member's movement (and sale) cannot be
+dated earlier than the back-date window, 7 days before the server receives
+it (`private.staff_backdate_window()`, one constant), nor before the member
+joined the shop: an earlier time is stored as that limit, not refused, so the
+upload queue never blocks. Within the window, offline staff work keeps its
+device time. The owner's times are not limited. A clock that is behind cannot be detected: its
 movements look older than they are. Its count then has a sale made just
 before it taken off again, and its sale can be skipped as already counted by
 a count made just after it on another device.
@@ -262,9 +306,12 @@ from a cache.
 - **Limits.** The bucket accepts only `image/jpeg`, 1 MiB at most. The app
   resizes to 1024 px on the longest side and encodes JPEG quality 80
   (`lib/core/images/image_processor.dart`), about 100-200 KB.
-- **Access.** Members of a shop read, add and delete the objects whose first
-  path segment is that shop's `profile_id` (policies on `storage.objects`,
-  using `private.my_shop_ids()`). There is no update policy and no `anon`
+- **Access.** Members of a shop read and add the objects whose first path
+  segment is that shop's `profile_id` (policies on `storage.objects`, using
+  `private.my_shop_ids()`). The owner deletes any of them; staff delete only
+  an object that no product's `image_path` names any more, which is what the
+  app deletes after a picture is replaced or removed or its product archived
+  (the row change uploads first). There is no update policy and no `anon`
   access.
 - **Upload and cleanup are the device's job.** Storage does not allow deleting
   objects with SQL. A device uploads the file after its rows (a new shop
@@ -315,6 +362,12 @@ Arguments:
 - `items`: an array of `sale_item` columns (`id`, `product_id`,
   `product_name`, `variant_id`, `qty`, `unit_price_minor`, `cost_price_minor`).
   Each item's `sale_id` and `profile_id` come from `sale`.
+
+For a staff caller (a member who is not the owner), each item's
+`cost_price_minor` is the product's cost on the server, whatever was sent
+(staff devices do not have it), and the sale's `created_at` is limited like a
+staff stock movement's time (see "Stock ledger"): not later than now, not
+earlier than the back-date window or the member's joining.
 
 Behaviour:
 

@@ -251,6 +251,23 @@ class SupabaseConnector extends PowerSyncBackendConnector {
         ).setHeader('Authorization', authorization);
       case ('stock_movement', _):
         throw const _UnsupportedChange('Stock movements are never updated or deleted');
+      case ('product', UpdateType.put):
+        // Insert if absent, else update: an upsert also reads the existing
+        // row's cost, which the server may hide from the API (cost prices are
+        // the owner's).
+        final List<dynamic> inserted = await client
+            .from('product')
+            .upsert(row, onConflict: 'id', ignoreDuplicates: true)
+            .select('id')
+            .setHeader('Authorization', authorization);
+        if (inserted.isNotEmpty) return;
+        final List<dynamic> changed = await client
+            .from('product')
+            .update(data)
+            .eq('id', op.id)
+            .select('id')
+            .setHeader('Authorization', authorization);
+        if (changed.isEmpty) await _checkAccess(op, authorization, ownerId);
       case (_, UpdateType.put):
         await client.from(op.table).upsert(row).setHeader('Authorization', authorization);
       case (_, UpdateType.patch):
