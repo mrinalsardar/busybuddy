@@ -86,19 +86,33 @@ class LicenseStore {
   /// `max_seen_at` to [now] (never lowering it).
   ///
   /// A missing row means a fresh install or a device just signed out. A device
-  /// with a [signedIn] backend account gets kind `none` and no trial: it is
-  /// either an existing install from before licensing, or a joined staff device
-  /// (see [setKind]). A device with no account starts the trial at [now].
+  /// with a [signedIn] backend account, or whose data an account owns (a
+  /// `local_owner` row, kept by a forced sign-out), gets kind `none` and no
+  /// trial: it is either an existing install from before licensing, or a
+  /// joined staff device (see [setKind]). A device with no account starts the
+  /// trial at [now]. A stored trial on a device whose data an account owns
+  /// becomes kind `none`, as [endTrialForAccount] does.
   static Future<LicenseState> load(PowerSyncDatabase db, DateTime time, {required bool signedIn}) =>
       db.writeTransaction((tx) async {
         final now = time.toUtc();
-        final stored = await read(tx);
+        var stored = await read(tx);
+        final owned = await tx.getOptional('SELECT 1 FROM local_owner LIMIT 1') != null;
         if (stored == null) {
-          final kind = signedIn ? LicenseKind.none : LicenseKind.trial;
+          final kind = signedIn || owned ? LicenseKind.none : LicenseKind.trial;
           await tx.execute(
               'INSERT INTO license_state (id, first_launch_at, max_seen_at, kind) VALUES (?, ?, ?, ?)',
               [_rowId, toDbTime(now), toDbTime(now), kind.dbName]);
           return LicenseState(firstLaunchAt: now, maxSeenAt: now, kind: kind);
+        }
+        if (owned && stored.kind == LicenseKind.trial) {
+          await tx.execute('UPDATE license_state SET kind = ? WHERE id = ?', [LicenseKind.none.dbName, _rowId]);
+          stored = LicenseState(
+            firstLaunchAt: stored.firstLaunchAt,
+            maxSeenAt: stored.maxSeenAt,
+            kind: LicenseKind.none,
+            purchaseToken: stored.purchaseToken,
+            verifiedAt: stored.verifiedAt,
+          );
         }
         if (!now.isAfter(stored.maxSeenAt)) return stored;
         await tx.execute('UPDATE license_state SET max_seen_at = ? WHERE id = ?', [toDbTime(now), _rowId]);

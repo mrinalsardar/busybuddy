@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:busybuddy/core/db/database_helper.dart';
 import 'package:busybuddy/core/db/license_state.dart';
+import 'package:busybuddy/core/db/local_owner.dart';
 import 'package:busybuddy/core/db/sync_session.dart';
 import 'package:busybuddy/core/providers/core_providers.dart';
 import 'package:busybuddy/core/providers/license_provider.dart';
@@ -129,6 +130,31 @@ void main() {
       await n.markStaff();
       final stored = await LicenseStore.read(await DatabaseHelper().database);
       expect(stored!.kind, LicenseKind.staff);
+    });
+
+    test('a signed-out device whose data an account owns gets kind none, not a trial', () async {
+      await LocalOwner.write(await DatabaseHelper().database, 'u1', 'owner@example.com');
+      final s = status(await notifier(() => _t0));
+      expect(s.kind, LicenseKind.none);
+      expect(s.trialExpired, isFalse);
+      expect((await LicenseStore.read(await DatabaseHelper().database))!.kind, LicenseKind.none);
+    });
+
+    test('a stored trial on a signed-out device whose data an account owns becomes none', () async {
+      await notifier(() => _t0);
+      await LocalOwner.write(await DatabaseHelper().database, 'u1', 'owner@example.com');
+      final s = status(await notifier(() => _t0.add(const Duration(days: 1))));
+      expect(s.kind, LicenseKind.none);
+      final stored = await LicenseStore.read(await DatabaseHelper().database);
+      expect(stored!.kind, LicenseKind.none);
+      expect(stored.firstLaunchAt, _t0);
+      expect(stored.maxSeenAt, _t0.add(const Duration(days: 1)));
+    });
+
+    test('a signed-out device with no account data still starts a trial', () async {
+      final s = status(await notifier(() => _t0));
+      expect(s.kind, LicenseKind.trial);
+      expect((await LicenseStore.read(await DatabaseHelper().database))!.kind, LicenseKind.trial);
     });
 
     test('marking staff keeps a purchased license', () async {
