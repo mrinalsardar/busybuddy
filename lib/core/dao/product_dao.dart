@@ -52,7 +52,7 @@ class ProductDao extends BaseDao<Product> {
   /// sale references it: archive it instead.
   @override
   Future<int> delete(String id) async {
-    return (await db).writeTransaction((tx) async {
+    return writeTx((tx) async {
       if (await tx.getOptional('SELECT 1 FROM sale_item WHERE product_id = ?', [id]) != null) {
         throw const RecordInUseException('A product used in a sale cannot be deleted; archive it');
       }
@@ -110,7 +110,7 @@ class ProductDao extends BaseDao<Product> {
   /// Sets the stock of a product without variants to a counted [newQty], as a
   /// count (a `correction` stock movement with the counted number).
   Future<void> updateStock(String productId, int newQty) async {
-    await (await db).writeTransaction((tx) async {
+    await writeTx((tx) async {
       final row = await tx.getOptional('SELECT profile_id, stock_qty FROM product WHERE id = ?', [productId]);
       if (row == null) return;
       if (await hasVariants(tx, productId)) {
@@ -131,8 +131,7 @@ class ProductDao extends BaseDao<Product> {
   /// from the UI because sale_item rows reference them. Its image is removed:
   /// an archived product is not shown anywhere.
   Future<void> archive(String productId) async {
-    final db = await this.db;
-    await db.writeTransaction((tx) async {
+    await writeTx((tx) async {
       final imagePath = (await tx.getOptional('SELECT image_path FROM product WHERE id = ?', [productId]))?['image_path'];
       await tx.execute(
         'UPDATE product SET archived = 1, image_path = NULL, updated_at = ? WHERE id = ?',
@@ -168,8 +167,7 @@ class ProductDao extends BaseDao<Product> {
     List<ProductVariant>? variants,
   }) async {
     validate(product);
-    final db = await this.db;
-    await db.writeTransaction(
+    await writeTx(
         (tx) => _save(tx, product, isNew: isNew, variants: variants));
   }
 
@@ -180,8 +178,7 @@ class ProductDao extends BaseDao<Product> {
   /// Nothing is written then.
   Future<void> sendFixed(Product product, ProductDraft draft, {List<ProductVariant>? variants}) async {
     validate(product);
-    final db = await this.db;
-    await db.writeTransaction((tx) async {
+    await writeTx((tx) async {
       final current = await loadProductDraft(tx, product.id);
       final shown = {for (final c in draft.replaced) c.id};
       if (current.replaced.length != shown.length || !current.replaced.every((c) => shown.contains(c.id))) {

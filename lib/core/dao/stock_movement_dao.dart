@@ -35,7 +35,7 @@ class StockMovementDao extends BaseDao<StockMovement> {
   /// Records [item] and applies it to the local stock.
   @override
   Future<int> insert(StockMovement item) async {
-    await (await db).writeTransaction((tx) => _insertAndApply(tx, item));
+    await writeTx((tx) => _insertAndApply(tx, item));
     return 1;
   }
 
@@ -49,7 +49,7 @@ class StockMovementDao extends BaseDao<StockMovement> {
     int? countedQty,
     required StockMovementReason reason,
   }) async {
-    await (await db).writeTransaction((tx) => recordStockMovement(tx,
+    await writeTx((tx) => recordStockMovement(tx,
         profileId: profileId,
         productId: productId,
         variantId: variantId,

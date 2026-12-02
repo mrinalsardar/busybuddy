@@ -84,8 +84,9 @@ class BusyBuddyApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(routerProvider);
-    // Starts the trial on the first launch. Nothing is gated on it yet.
-    ref.watch(licenseProvider);
+    // Starts the trial on the first launch. Watching canWrite also keeps the
+    // DAOs' read-only backstop in step with the license.
+    ref.watch(canWriteProvider);
 
     return MaterialApp.router(
       title: 'BusyBuddy',

@@ -39,6 +39,8 @@ void main() {
     ));
     await _settle(tester);
     await tester.scrollUntilVisible(find.text('Sign out'), 200);
+    await tester.ensureVisible(find.text('Sign out'));
+    await _settle(tester);
     await tester.tap(find.text('Sign out'));
     await _settle(tester);
     expect(find.text('Sign out?'), findsOneWidget);

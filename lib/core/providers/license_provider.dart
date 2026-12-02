@@ -7,11 +7,12 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../db/database_helper.dart';
 import '../db/license_state.dart';
+import '../db/write_guard.dart';
 import '../models/models.dart';
 import 'core_providers.dart';
 
-/// What the app knows of this device's license at one moment. Nothing blocks on
-/// it yet: later phases gate the app on [hasAccess].
+/// What the app knows of this device's license at one moment. [canWrite]
+/// decides read-only mode (see [canWriteProvider]).
 class LicenseStatus {
   const LicenseStatus({required this.kind, required this.trialEndsAt, required this.now});
 
@@ -44,6 +45,13 @@ class LicenseStatus {
   /// May use the app fully: licensed, or in a running trial. A device of kind
   /// none has no access of its own; a later phase decides what that means.
   bool get hasAccess => isLicensed || (isTrial && !trialExpired);
+
+  /// May record sales and change shop data. Otherwise the app is read-only:
+  /// everything can be viewed, nothing written.
+  ///
+  /// Hook for the later subscription-lapse rule: a lapsed subscription gets a
+  /// grace period and then goes read-only. Add it here (it is not implemented).
+  bool get canWrite => hasAccess;
 }
 
 /// Test aid for debug and dev builds: sets the kind or moves the trial clock
@@ -199,3 +207,16 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
     return result.catchError((Object _) {});
   }
 }
+
+/// The one answer to "may this device write shop data?", read by the UI to
+/// disable write actions and kept in [WriteGuard] for the DAOs' backstop.
+///
+/// True while the license is loading or unreadable (it loads from the local
+/// database at startup, and a device that cannot read it cannot be told apart
+/// from a licensed one), and for a licensed device or running trial. False for
+/// an ended trial and for kind none (see [LicenseStatus.canWrite]).
+final canWriteProvider = Provider<bool>((ref) {
+  final canWrite = ref.watch(licenseProvider).value?.canWrite ?? true;
+  WriteGuard.allowed = canWrite;
+  return canWrite;
+});

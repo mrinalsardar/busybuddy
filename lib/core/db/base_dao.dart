@@ -3,6 +3,7 @@ import 'package:powersync/powersync.dart';
 import 'package:sqlite_async/sqlite_async.dart' show SqliteReadContext, SqliteWriteContext;
 import 'data_exceptions.dart';
 import 'database_helper.dart';
+import 'write_guard.dart';
 
 /// Base DAO providing common CRUD operations for any table.
 ///
@@ -28,23 +29,32 @@ abstract class BaseDao<T> {
   @protected
   Future<PowerSyncDatabase> get db => _dbHelper.database;
 
+  /// Runs [callback] in a write transaction. Every shop-data write goes
+  /// through here, so it throws [ReadOnlyException] (and writes nothing) while
+  /// the device is read-only.
+  @protected
+  Future<R> writeTx<R>(Future<R> Function(SqliteWriteContext tx) callback) async {
+    WriteGuard.require();
+    return (await db).writeTransaction(callback);
+  }
+
   /// Inserts a new row. Throws [DuplicateIdException] if the id already
   /// exists; use [update] for existing rows.
   Future<int> insert(T item) async {
     validate(item);
-    await (await db).writeTransaction((tx) => insertRow(tx, tableName, toMap(item)));
+    await writeTx((tx) => insertRow(tx, tableName, toMap(item)));
     return 1;
   }
 
   /// Updates the row with [id]. Returns the number of rows changed (0 or 1).
   Future<int> update(T item, String id) async {
     validate(item);
-    return (await db).writeTransaction((tx) => updateRow(tx, tableName, id, toMap(item)));
+    return writeTx((tx) => updateRow(tx, tableName, id, toMap(item)));
   }
 
   /// Deletes the row with [id]. Returns the number of rows deleted (0 or 1).
   Future<int> delete(String id) async {
-    return (await db).writeTransaction((tx) => deleteRow(tx, tableName, id));
+    return writeTx((tx) => deleteRow(tx, tableName, id));
   }
 
   Future<T?> getById(String id) async {
