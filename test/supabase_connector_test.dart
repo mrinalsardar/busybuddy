@@ -42,10 +42,20 @@ class Sent {
 }
 
 /// A Supabase server that records requests. [reply] can return an error
-/// (or throw, for a network error); null means success.
+/// (or throw, for a network error); null means success. [rows] gives the rows
+/// a successful table request returns: by default an edit or removal matches
+/// its row, and the user is a member of [profile].
 class FakeSupabase {
   final sent = <Sent>[];
   ({String code, int status})? Function(Sent request) reply = (_) => null;
+  List<Map<String, Object?>> Function(Sent request) rows = (s) => switch (s.path) {
+        'shop_member' => [
+            {'profile_id': profile.id},
+          ],
+        _ => [
+            if (s.query['id'] case final id?) {'id': id.replaceFirst('eq.', '')},
+          ],
+      };
 
   late final client = SupabaseClient(
     'http://supabase.test',
@@ -58,7 +68,12 @@ class FakeSupabase {
         return http.Response(jsonEncode({'code': error.code, 'message': 'rejected ${error.code}'}), error.status,
             request: request, headers: {'content-type': 'application/json'});
       }
-      return http.Response(s.path.startsWith('rpc/') ? '{}' : '', 200, request: request);
+      final body = s.path.startsWith('rpc/')
+          ? '{}'
+          : s.method == 'GET' || s.prefer.contains('return=representation')
+              ? jsonEncode(rows(s))
+              : '';
+      return http.Response(body, 200, request: request, headers: {'content-type': 'application/json'});
     }),
     authOptions: const AuthClientOptions(autoRefreshToken: false),
   );
@@ -214,6 +229,76 @@ void main() {
       ('sale', 'bad', '23503'),
       ('sale_item', 'bad-item', '23503'),
     ]);
+  });
+
+  group('the user lost access to the shop', () {
+    const userId = '00000000-0000-0000-0000-000000000001';
+    const customer = Customer(id: 'customer-1', profileId: 'profile-1', name: 'Asha');
+
+    setUp(() async {
+      // As synced: the membership and a customer the server has.
+      await (await DatabaseHelper().database).execute(
+          'INSERT INTO shop_member (id, profile_id, user_id, role) VALUES (?, ?, ?, ?)',
+          ['${profile.id}:$userId', profile.id, userId, 'staff']);
+      await CustomerDao().insert(customer);
+      await upload();
+      server.sent.clear();
+      await ProductDao().update(plain.copyWith(name: 'Long laces'), plain.id);
+      await CustomerDao().delete(customer.id);
+      // Row-level security hides the shop's rows: an edit or removal matches none.
+      server.rows = (s) => [];
+    });
+
+    test('an edit and a removal that change nothing online are recorded as refused', () async {
+      await upload();
+
+      expect(await queueEmpty(), isTrue);
+      final errors = await (await DatabaseHelper().database)
+          .getAll('SELECT table_name, op, row_id, code FROM upload_error ORDER BY table_name');
+      expect(errors.map((e) => (e['table_name'], e['op'], e['row_id'], e['code'])), [
+        ('customer', 'DELETE', customer.id, '42501'),
+        ('product', 'PATCH', plain.id, '42501'),
+      ]);
+    });
+
+    test('an edit and a removal queued before the shop was dropped from the device are refused', () async {
+      await (await DatabaseHelper().database).execute('DELETE FROM ps_data__shop_member');
+      server.rows = (s) => [];
+
+      await upload();
+
+      expect(await queueEmpty(), isTrue);
+      final errors = await (await DatabaseHelper().database)
+          .getAll('SELECT table_name, op, code FROM upload_error ORDER BY table_name');
+      expect(errors.map((e) => (e['table_name'], e['op'], e['code'])), [
+        ('customer', 'DELETE', '42501'),
+        ('product', 'PATCH', '42501'),
+      ]);
+    });
+
+    test('an edit and a removal of a shop the user lost are refused although another shop remains', () async {
+      await (await DatabaseHelper().database).execute('DELETE FROM ps_data__shop_member');
+      server.rows = (s) => s.path == 'shop_member' ? [{'profile_id': 'profile-b'}] : [];
+
+      await upload();
+
+      expect(await queueEmpty(), isTrue);
+      final errors = await (await DatabaseHelper().database)
+          .getAll('SELECT table_name, op, code FROM upload_error ORDER BY table_name');
+      expect(errors.map((e) => (e['table_name'], e['op'], e['code'])), [
+        ('customer', 'DELETE', '42501'),
+        ('product', 'PATCH', '42501'),
+      ]);
+    });
+
+    test('a member whose row another device removed records nothing', () async {
+      server.rows = (s) => s.path == 'shop_member' ? [{'profile_id': profile.id}] : [];
+
+      await upload();
+
+      expect(await queueEmpty(), isTrue);
+      expect(await (await DatabaseHelper().database).getAll('SELECT * FROM upload_error'), isEmpty);
+    });
   });
 
   test('a network or server error keeps the change queued for a retry', () async {

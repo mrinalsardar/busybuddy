@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../../core/auth/auth_repository.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/models/business_profile.dart';
+import '../../../core/utils/plural.dart';
+import '../../auth/sign_out.dart';
+import '../../sync/providers/rejected_providers.dart';
 
 /// First onboarding screen — choose your business type.
 class ProfileTypeScreen extends ConsumerWidget {
@@ -14,6 +16,8 @@ class ProfileTypeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final signedIn = ref.watch(authProvider) != null;
+    final lostShop = ref.watch(lostShopProvider);
+    final unsaved = signedIn ? ref.watch(unsentCountProvider) : 0;
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -75,7 +79,12 @@ class ProfileTypeScreen extends ConsumerWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 40),
+              if (lostShop != null || unsaved > 0) ...[
+                const SizedBox(height: 24),
+                _LostAccessNotice(shopName: lostShop?.name, unsaved: unsaved),
+                const SizedBox(height: 24),
+              ] else
+                const SizedBox(height: 40),
               // Type cards
               Expanded(
                 child: GridView.count(
@@ -101,17 +110,8 @@ class ProfileTypeScreen extends ConsumerWidget {
                       child: const Text('Have an invite code?'),
                     ),
                     TextButton(
-                      onPressed: () async {
-                        try {
-                          await ref.read(authRepositoryProvider).signOut();
-                        } on AuthFailure catch (e) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('$e'), backgroundColor: context.colors.error),
-                            );
-                          }
-                        }
-                      },
+                      // Asks only when changes left on this device would be lost.
+                      onPressed: () => confirmSignOut(context, ref, askWhenNothingIsLost: false),
                       child: const Text('Sign out'),
                     ),
                   ],
@@ -119,6 +119,61 @@ class ProfileTypeScreen extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Shown when the user lost access to their shop ([shopName], when known
+/// from this run of the app), or when changes made on this device are not
+/// saved online ([unsaved]), e.g. ones the server refused after the removal.
+class _LostAccessNotice extends StatelessWidget {
+  const _LostAccessNotice({required this.shopName, required this.unsaved});
+
+  final String? shopName;
+  final int unsaved;
+
+  @override
+  Widget build(BuildContext context) {
+    final secondary = TextStyle(fontSize: 14, color: context.colors.textSecondary);
+    return Container(
+      key: const Key('lostAccessNotice'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: context.colors.card,
+        borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+        border: Border.all(color: context.colors.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (shopName != null) ...[
+            Text('You no longer have access to $shopName',
+                style: TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.w700, color: context.colors.textPrimary)),
+            const SizedBox(height: 4),
+            Text('The shop owner removed you. To work in it again, ask them for a new invite code.',
+                style: secondary),
+          ],
+          if (unsaved > 0) ...[
+            if (shopName != null) const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(Icons.cloud_off_rounded, size: 20, color: context.colors.error),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('${countLabel(unsaved, 'change')} from this device not saved online',
+                      style: secondary),
+                ),
+                TextButton(
+                  onPressed: () => context.go('/onboarding/rejected'),
+                  child: const Text('Review'),
+                ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }

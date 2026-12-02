@@ -117,8 +117,8 @@ any of the functions below.
 | Table | Members (owner or staff) | Owner only | Functions only |
 |---|---|---|---|
 | `business_profile` | select | update | insert (`create_shop`) |
-| `shop_member` | select | | insert (`create_shop`, `join_shop`) |
-| `shop_invite` | | | all (`create_invite`, `join_shop`) |
+| `shop_member` | select | | insert (`create_shop`, `join_shop`), delete (`remove_member`) |
+| `shop_invite` | | | all (`create_invite`, `join_shop`, `list_invites`, `revoke_invite`) |
 | `product`, `product_variant`, `customer`, `sale`, `sale_item`, `expense`, `supplier`, `stock_alert`, `code_conflict` | select, insert, update, delete | | |
 | `stock_movement` | select, insert | | |
 
@@ -362,3 +362,37 @@ returns the shop's `profile_id`.
 - An unknown, used or expired code fails with `22023`.
 - A caller who is already a member of that shop gets the `profile_id` back,
   and the invite is not used up.
+
+### `list_members(profile_id text) returns table (user_id, email, role, created_at)`
+
+Owner only. The shop's members with their sign-in emails, oldest first. The
+synced `shop_member` rows have no emails.
+
+### `list_invites(profile_id text) returns table (code, expires_at)`
+
+Owner only. The shop's invite codes that are not used and not expired.
+
+### `remove_member(profile_id text, user_id uuid) returns void`
+
+Owner only. Removes a staff member from the shop.
+
+- The owner cannot be removed (`22023`), so a shop always keeps its owner.
+- A user who is not a member of that shop is left alone and the call does
+  nothing, so a retry is safe. Another shop's members cannot be removed: the
+  caller must own the shop named by `profile_id`.
+- The removed user's devices lose the shop at their next sync: the sync rules
+  pick a user's buckets from `shop_member`, so the shop's bucket is dropped,
+  and the device deletes its copy of the shop. Row-level security refuses
+  their reads and writes from then on. Their inserts and `record_sale` calls
+  fail with `42501`. Their updates and deletes match no row and change
+  nothing, so the client checks its membership when one changes no row (see
+  `SupabaseConnector`), and keeps the change as refused.
+
+### `revoke_invite(profile_id text, code text) returns void`
+
+Owner only. Deletes an unused invite code of the shop, so nobody can join with
+it. Case and surrounding spaces in `code` are ignored.
+
+- A used code fails with `22023`. Remove the member who used it instead.
+- A code that is not that shop's, or was already revoked, is left alone and
+  the call does nothing.

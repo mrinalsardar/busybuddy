@@ -13,6 +13,30 @@ class AuthFailure implements Exception {
   String toString() => message;
 }
 
+/// A member of a shop, as the owner's staff list shows them.
+class StaffMember {
+  const StaffMember({required this.userId, this.email, required this.role, this.joinedAt});
+
+  final String userId;
+
+  /// The member's sign-in email; null if the account is gone.
+  final String? email;
+
+  /// owner | staff
+  final String role;
+  final DateTime? joinedAt;
+
+  bool get isOwner => role == 'owner';
+}
+
+/// An invite code that can still be used to join the shop.
+class StaffInvite {
+  const StaffInvite({required this.code, required this.expiresAt});
+
+  final String code;
+  final DateTime expiresAt;
+}
+
 /// The account and shop-membership calls the UI makes to the backend.
 ///
 /// [SupabaseAuthRepository] is the real one. [LocalAuthRepository] stands in
@@ -56,6 +80,20 @@ abstract class AuthRepository {
 
   /// Joins the shop that [code] belongs to as staff. Returns its profile id.
   Future<String> joinShop(String code);
+
+  /// Owner only: the members of the shop [profileId], oldest first.
+  Future<List<StaffMember>> listMembers(String profileId);
+
+  /// Owner only: the invite codes of the shop [profileId] that are not used
+  /// and not expired.
+  Future<List<StaffInvite>> listInvites(String profileId);
+
+  /// Owner only: removes the staff member [userId] from the shop [profileId].
+  /// Their devices lose the shop at their next sync.
+  Future<void> removeMember(String profileId, String userId);
+
+  /// Owner only: deletes the unused invite [code] of the shop [profileId].
+  Future<void> revokeInvite(String profileId, String code);
 }
 
 class LocalAuthRepository implements AuthRepository {
@@ -90,6 +128,14 @@ class LocalAuthRepository implements AuthRepository {
   Future<String> createInvite(String profileId) async => _unsupported();
   @override
   Future<String> joinShop(String code) async => _unsupported();
+  @override
+  Future<List<StaffMember>> listMembers(String profileId) async => _unsupported();
+  @override
+  Future<List<StaffInvite>> listInvites(String profileId) async => _unsupported();
+  @override
+  Future<void> removeMember(String profileId, String userId) async => _unsupported();
+  @override
+  Future<void> revokeInvite(String profileId, String code) async => _unsupported();
 }
 
 class SupabaseAuthRepository implements AuthRepository {
@@ -172,15 +218,50 @@ class SupabaseAuthRepository implements AuthRepository {
         return id as String;
       });
 
-  /// Runs [call], turning backend errors into an [AuthFailure].
-  Future<T> _run<T>(Future<T> Function() call) async {
+  @override
+  Future<List<StaffMember>> listMembers(String profileId) => _run(() async {
+        final List<dynamic> rows = await client.rpc('list_members', params: {'profile_id': profileId});
+        return [
+          for (final r in rows.cast<Map<String, dynamic>>())
+            StaffMember(
+              userId: r['user_id'] as String,
+              email: r['email'] as String?,
+              role: r['role'] as String,
+              joinedAt: DateTime.tryParse(r['created_at'] as String? ?? ''),
+            ),
+        ];
+      });
+
+  @override
+  Future<List<StaffInvite>> listInvites(String profileId) => _run(() async {
+        final List<dynamic> rows = await client.rpc('list_invites', params: {'profile_id': profileId});
+        return [
+          for (final r in rows.cast<Map<String, dynamic>>())
+            StaffInvite(code: r['code'] as String, expiresAt: DateTime.parse(r['expires_at'] as String)),
+        ];
+      });
+
+  @override
+  Future<void> removeMember(String profileId, String userId) => _run(
+      () => client.rpc('remove_member', params: {'profile_id': profileId, 'user_id': userId}),
+      invalid: 'The shop owner cannot be removed.');
+
+  @override
+  Future<void> revokeInvite(String profileId, String code) => _run(
+      () => client.rpc('revoke_invite', params: {'profile_id': profileId, 'code': code}),
+      invalid: 'This code was already used. Remove the staff member instead.');
+
+  /// Runs [call], turning backend errors into an [AuthFailure]. [invalid] is
+  /// the message for a refused argument (`22023`).
+  Future<T> _run<T>(Future<T> Function() call,
+      {String invalid = 'That invite code is not valid. It may be used or expired.'}) async {
     try {
       return await call();
     } on AuthException catch (e) {
       throw AuthFailure(e.message);
     } on PostgrestException catch (e) {
       throw AuthFailure(switch (e.code) {
-        '22023' => 'That invite code is not valid. It may be used or expired.',
+        '22023' => invalid,
         '42501' => 'You are not allowed to do that. Sign in again.',
         _ => e.message,
       });

@@ -109,6 +109,7 @@ final activeProfileProvider =
   final notifier = ActiveProfileNotifier(
     ref.read(businessProfileDaoProvider),
     userId: ref.watch(authProvider),
+    onLost: (profile) => ref.read(lostShopProvider.notifier).state = profile,
   );
   ref.listen<AsyncValue<SyncState>>(syncStateProvider, (prev, next) {
     final at = next.value?.lastSyncedAt;
@@ -117,12 +118,24 @@ final activeProfileProvider =
   return notifier;
 });
 
+/// The shop that a sync took off this device during this run of the app,
+/// because the signed-in user is no longer one of its members (the owner
+/// removed them). The start screen says so. Reset when the user changes.
+final lostShopProvider = StateProvider<BusinessProfile?>((ref) {
+  ref.watch(authProvider);
+  return null;
+});
+
 class ActiveProfileNotifier extends StateNotifier<AsyncValue<BusinessProfile?>> {
   final BusinessProfileDao _dao;
   final String? _userId;
 
-  ActiveProfileNotifier(this._dao, {String? userId})
+  /// Called with the shop when a sync leaves the user without it.
+  final void Function(BusinessProfile lost)? _onLost;
+
+  ActiveProfileNotifier(this._dao, {String? userId, void Function(BusinessProfile lost)? onLost})
       : _userId = userId,
+        _onLost = onLost,
         super(const AsyncValue.loading()) {
     _load();
   }
@@ -147,6 +160,8 @@ class ActiveProfileNotifier extends StateNotifier<AsyncValue<BusinessProfile?>> 
       if (!mounted) return;
       final current = state;
       if (current is AsyncData<BusinessProfile?> && current.value == profile) return;
+      final lost = current.value;
+      if (profile == null && lost != null) _onLost?.call(lost);
       state = AsyncValue.data(profile);
     } catch (e, st) {
       if (mounted) state = AsyncValue.error(e, st);

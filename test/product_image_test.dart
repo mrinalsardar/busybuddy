@@ -77,6 +77,12 @@ class Backend {
         }
         return http.Response('[]', 200, request: request, headers: json);
       }
+      // An edit or removal that asks for its rows back matched its row.
+      final prefer = request.headers['Prefer'] ?? request.headers['prefer'] ?? '';
+      if (prefer.contains('return=representation')) {
+        return http.Response(jsonEncode([{'id': request.url.queryParameters['id']?.replaceFirst('eq.', '')}]), 200,
+            request: request, headers: json);
+      }
       return http.Response('', 200, request: request);
     }),
     authOptions: const AuthClientOptions(autoRefreshToken: false),

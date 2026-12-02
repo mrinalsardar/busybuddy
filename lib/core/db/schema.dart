@@ -11,7 +11,8 @@ import 'package:powersync/powersync.dart';
 /// db_time.dart); calendar dates are 'YYYY-MM-DD'; flags are integers 0/1.
 ///
 /// `ignoreEmptyUpdates` keeps an UPDATE that changes nothing out of the upload
-/// queue.
+/// queue. `trackPreviousValues` keeps a queued edit's or removal's shop id, to tell
+/// a shop the user lost from a row another device removed (see SupabaseConnector).
 const schema = Schema([
   Table(
     'business_profile',
@@ -70,6 +71,7 @@ const schema = Schema([
       Index('category', [IndexedColumn('category')]),
     ],
     ignoreEmptyUpdates: true,
+    trackPreviousValues: TrackPreviousValuesOptions(columnFilter: ['profile_id']),
   ),
   Table(
     'product_variant',
@@ -102,6 +104,7 @@ const schema = Schema([
       Index('profile', [IndexedColumn('profile_id')]),
     ],
     ignoreEmptyUpdates: true,
+    trackPreviousValues: TrackPreviousValuesOptions(columnFilter: ['profile_id']),
   ),
   Table(
     'sale',
@@ -155,6 +158,7 @@ const schema = Schema([
       Index('profile', [IndexedColumn('profile_id')]),
     ],
     ignoreEmptyUpdates: true,
+    trackPreviousValues: TrackPreviousValuesOptions(columnFilter: ['profile_id']),
   ),
   Table(
     'supplier',
@@ -169,6 +173,7 @@ const schema = Schema([
       Index('profile', [IndexedColumn('profile_id')]),
     ],
     ignoreEmptyUpdates: true,
+    trackPreviousValues: TrackPreviousValuesOptions(columnFilter: ['profile_id']),
   ),
   // Append-only stock ledger (see StockMovementDao). Sale movements are
   // written by the server's record_sale and only synced down.

@@ -35,7 +35,8 @@ import 'rejected_changes.dart';
 /// it is recorded in the local `upload_error` table and skipped. A later change
 /// that needs a new row the server refused is recorded there too, without being
 /// sent (see rejected_changes.dart): the server would refuse it, or take it and
-/// do nothing.
+/// do nothing. An edit or removal that changes no row online is refused too
+/// when the user is no longer a member of the shop (see [_checkAccess]).
 ///
 /// The session can end or change while the queue uploads, and a request
 /// without the owner's token is refused as if the change were bad. So every
@@ -180,7 +181,7 @@ class SupabaseConnector extends PowerSyncBackendConnector {
       if (!uploadsNothing && await _setAsideIfWaiting(database, unit)) continue;
       final token = await _requireOwnerToken(ownerId);
       try {
-        await _uploadOp(op, items, 'Bearer $token');
+        await _uploadOp(database, op, items, 'Bearer $token', ownerId);
       } on PostgrestException catch (e) {
         if (!isPermanentError(e)) rethrow;
         await _requireOwnerToken(ownerId);
@@ -222,7 +223,8 @@ class SupabaseConnector extends PowerSyncBackendConnector {
 
   /// Sends [op] with [authorization] instead of whatever session the client
   /// has when the request goes out.
-  Future<void> _uploadOp(CrudEntry op, List<CrudEntry>? saleItems, String authorization) async {
+  Future<void> _uploadOp(PowerSyncDatabase database, CrudEntry op, List<CrudEntry>? saleItems,
+      String authorization, String ownerId) async {
     final data = _uploadData(op);
     final row = {...data, 'id': op.id};
 
@@ -253,10 +255,40 @@ class SupabaseConnector extends PowerSyncBackendConnector {
         await client.from(op.table).upsert(row).setHeader('Authorization', authorization);
       case (_, UpdateType.patch):
         if (data.isEmpty) return;
-        await client.from(op.table).update(data).eq('id', op.id).setHeader('Authorization', authorization);
+        final List<dynamic> changed = await client
+            .from(op.table)
+            .update(data)
+            .eq('id', op.id)
+            .select('id')
+            .setHeader('Authorization', authorization);
+        if (changed.isEmpty) await _checkAccess(op, authorization, ownerId);
       case (_, UpdateType.delete):
-        await client.from(op.table).delete().eq('id', op.id).setHeader('Authorization', authorization);
+        final List<dynamic> changed = await client
+            .from(op.table)
+            .delete()
+            .eq('id', op.id)
+            .select('id')
+            .setHeader('Authorization', authorization);
+        if (changed.isEmpty) await _checkAccess(op, authorization, ownerId);
     }
+  }
+
+  /// Called when an edit or removal changed no row online. Row-level security
+  /// hides the rows of a shop the user is no longer a member of, so the server
+  /// reports no error and the change would be lost unseen. If the change's shop
+  /// (kept with it when it was queued) is not among the user's online shops,
+  /// this throws a refusal (`42501`), so the change is recorded. Otherwise
+  /// another device removed the row, and the change has nothing left to do.
+  Future<void> _checkAccess(CrudEntry op, String authorization, String ownerId) async {
+    final shop = op.previousValues?['profile_id'] ?? op.opData?['profile_id'];
+    final List<dynamic> online = await client
+        .from('shop_member')
+        .select('profile_id')
+        .eq('user_id', ownerId)
+        .setHeader('Authorization', authorization);
+    final shops = {for (final r in online) (r as Map)['profile_id']};
+    if (shop != null ? shops.contains(shop) : shops.isNotEmpty) return;
+    throw const PostgrestException(message: 'You no longer have access to this shop', code: '42501');
   }
 
   /// Tables whose rows have a name.

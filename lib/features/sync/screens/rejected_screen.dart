@@ -16,7 +16,10 @@ import 'change_description.dart';
 /// "Not saved online": what the server refused and what waits for it, to send
 /// again, correct or delete.
 class RejectedScreen extends ConsumerStatefulWidget {
-  const RejectedScreen({super.key});
+  const RejectedScreen({super.key, this.backPath = '/settings'});
+
+  /// Where the back button goes.
+  final String backPath;
 
   @override
   ConsumerState<RejectedScreen> createState() => _RejectedScreenState();
@@ -25,7 +28,8 @@ class RejectedScreen extends ConsumerStatefulWidget {
 class _RejectedScreenState extends ConsumerState<RejectedScreen> {
   var _busy = false;
 
-  MoneyFormat get _money => ref.read(activeProfileProvider).value?.money ?? MoneyFormat.fallback;
+  MoneyFormat get _money =>
+      ref.read(activeProfileProvider).value?.money ?? ref.read(lostShopProvider)?.money ?? MoneyFormat.fallback;
 
   /// [changes] as the confirmations list them.
   List<Widget> _listed(List<UnsentChange> changes, List<UnsentChange> all) {
@@ -143,7 +147,7 @@ class _RejectedScreenState extends ConsumerState<RejectedScreen> {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => context.go('/settings'),
+          onPressed: () => context.go(widget.backPath),
         ),
         title: const Text('Not saved online', style: TextStyle(fontWeight: FontWeight.w700)),
       ),
@@ -208,7 +212,8 @@ class _RejectedScreenState extends ConsumerState<RejectedScreen> {
                 onPressed: _busy ? null : () => _sendAgain(card, all),
                 child: const Text('Send again'),
               ),
-              if (card.canFix)
+              // Fixing opens the product, which needs the shop on this device.
+              if (card.canFix && ref.read(activeProfileProvider).value != null)
                 FilledButton(
                   onPressed: _busy ? null : () => context.go('/settings/rejected/fix/${card.root.main.rowId}'),
                   child: const Text('Fix and send'),
