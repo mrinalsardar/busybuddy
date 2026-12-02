@@ -5,9 +5,11 @@ import '../../../core/providers/license_provider.dart';
 import '../../../core/theme/app_colors.dart';
 
 /// Stays above the tabs while the device is read-only (see [canWriteProvider]),
-/// and opens the license screen.
+/// and opens the license screen at [licensePath].
 class ReadOnlyBanner extends ConsumerWidget {
-  const ReadOnlyBanner({super.key});
+  const ReadOnlyBanner({super.key, this.licensePath = '/settings/license'});
+
+  final String licensePath;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -16,7 +18,7 @@ class ReadOnlyBanner extends ConsumerWidget {
       color: context.colors.error.withValues(alpha: 0.12),
       child: InkWell(
         key: const Key('readOnlyBanner'),
-        onTap: () => context.go('/settings/license'),
+        onTap: () => context.go(licensePath),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(

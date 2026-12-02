@@ -9,7 +9,10 @@ import '../../../core/utils/plural.dart';
 /// The device's license: its kind and, in a trial, the days left. Buying is not
 /// available yet, so the two choices are shown as coming soon.
 class LicenseScreen extends ConsumerWidget {
-  const LicenseScreen({super.key});
+  const LicenseScreen({super.key, this.backPath = '/settings'});
+
+  /// Where the back button goes: Settings, or onboarding before a shop exists.
+  final String backPath;
 
   static String kindLabel(LicenseKind kind) => switch (kind) {
         LicenseKind.trial => 'Free trial',
@@ -26,7 +29,7 @@ class LicenseScreen extends ConsumerWidget {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => context.go('/settings'),
+          onPressed: () => context.go(backPath),
         ),
         title: const Text('License', style: TextStyle(fontWeight: FontWeight.w700)),
       ),

@@ -141,6 +141,16 @@ void main() {
     });
   });
 
+  group('trial end while running', () {
+    test('the app goes read-only the moment the trial ends, without a reload', () async {
+      final n = await notifier(() => DateTime.now().toUtc(), allowOverride: true);
+      n.setOverride(LicenseDebugOverride(shift: const Duration(days: 15) - const Duration(milliseconds: 300)));
+      expect(status(n).canWrite, isTrue);
+      await until(() => !status(n).canWrite);
+      expect(status(n).trialExpired, isTrue);
+    });
+  });
+
   group('clear on sign-out', () {
     test('disconnectAndClear removes the row, so the next launch starts a new trial', () async {
       final first = LicenseNotifier(signedIn: () => false, clock: () => _t0, allowOverride: false);

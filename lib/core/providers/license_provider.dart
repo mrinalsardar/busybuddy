@@ -135,9 +135,10 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
   StreamSubscription<Object?>? _changes;
   LicenseDebugOverride _override = const LicenseDebugOverride();
   Future<void> _tail = Future.value();
+  Timer? _trialEnd;
 
-  /// Reads the clock again and re-judges the trial. Call when the app returns
-  /// to the foreground, since the trial ends while it runs.
+  /// Reads the clock again and re-judges the trial. Called when the app
+  /// returns to the foreground, since the trial ends while it runs.
   Future<void> refresh() => _enqueue(() async {
         final db = await DatabaseHelper().database;
         _stored = await LicenseStore.load(db, _clock(), signedIn: signedIn());
@@ -169,6 +170,7 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
   @override
   void dispose() {
     _changes?.cancel();
+    _trialEnd?.cancel();
     super.dispose();
   }
 
@@ -202,12 +204,17 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
     final stored = _stored;
     if (stored == null || !mounted) return;
     final over = _allowOverride ? _override : const LicenseDebugOverride();
-    state = AsyncValue.data(LicenseStatus(
+    final status = LicenseStatus(
       kind: over.kind ?? stored.kind,
       trialEndsAt: stored.trialEndsAt,
       now: stored.effectiveNow(_clock().toUtc()).add(over.shift),
       signedIn: signedIn(),
-    ));
+    );
+    state = AsyncValue.data(status);
+    _trialEnd?.cancel();
+    _trialEnd = status.isTrial && !status.trialExpired
+        ? Timer(status.trialEndsAt.difference(status.now), _publish)
+        : null;
   }
 
   // One step at a time, so a staff mark cannot interleave with a load.

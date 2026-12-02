@@ -5,14 +5,18 @@ import 'package:busybuddy/core/db/write_guard.dart';
 import 'package:busybuddy/core/models/models.dart';
 import 'package:busybuddy/core/providers/core_providers.dart';
 import 'package:busybuddy/core/providers/license_provider.dart';
+import 'package:busybuddy/core/router/app_router.dart';
 import 'package:busybuddy/core/theme/app_theme.dart';
 import 'package:busybuddy/features/inventory/providers/inventory_providers.dart';
 import 'package:busybuddy/features/inventory/screens/product_list_screen.dart';
 import 'package:busybuddy/features/license/screens/license_screen.dart';
 import 'package:busybuddy/features/license/widgets/read_only_banner.dart';
+import 'package:busybuddy/features/profile/screens/profile_type_screen.dart';
 import 'package:busybuddy/features/sales/providers/sales_providers.dart';
 import 'package:busybuddy/features/sales/screens/pos_screen.dart';
 import 'package:busybuddy/features/settings/screens/settings_screen.dart';
+import 'package:busybuddy/features/sync/providers/rejected_providers.dart';
+import 'package:busybuddy/main.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -40,8 +44,16 @@ class _FakeLicense extends StateNotifier<AsyncValue<LicenseStatus>> implements L
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Reads the license again on refresh: the trial ended while the app was away.
+class _EndingLicense extends _FakeLicense {
+  _EndingLicense() : super(_status(LicenseKind.trial, day: 14));
+
+  @override
+  Future<void> refresh() async => state = AsyncValue.data(_status(LicenseKind.trial, day: 15));
+}
+
 class _FakeProfile extends StateNotifier<AsyncValue<BusinessProfile?>> implements ActiveProfileNotifier {
-  _FakeProfile() : super(const AsyncValue.data(profile));
+  _FakeProfile([BusinessProfile? shop = profile]) : super(AsyncValue.data(shop));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -234,6 +246,117 @@ void main() {
       await tester.tap(find.byKey(const Key('licenseTile')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('licenseReadOnly')), findsOneWidget);
+    });
+
+    testWidgets('Settings: Invite staff is disabled while read-only, Manage staff stays', (tester) async {
+      Future<FakeAuth> pump(LicenseStatus status) async {
+        final auth = FakeAuth(user: 'user-1');
+        await tester.pumpWidget(ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            _license(status),
+            activeProfileProvider.overrideWith((_) => _FakeProfile()),
+            isOwnerProvider.overrideWithValue(true),
+            authRepositoryProvider.overrideWithValue(auth),
+            unsentCountProvider.overrideWithValue(0),
+          ],
+          child: MaterialApp(theme: AppTheme.lightTheme, home: const SettingsScreen()),
+        ));
+        await tester.pumpAndSettle();
+        return auth;
+      }
+
+      ListTile tile(String title) => tester.widget<ListTile>(find.widgetWithText(ListTile, title));
+
+      final readOnly = await pump(_status(LicenseKind.trial, day: 20));
+      expect(tile('Invite staff').enabled, isFalse);
+      expect(tile('Manage staff').enabled, isTrue);
+      await tester.ensureVisible(find.text('Invite staff'));
+      await tester.tap(find.text('Invite staff'));
+      await tester.pumpAndSettle();
+      expect(readOnly.invites, 0);
+
+      final writable = await pump(_status(LicenseKind.trial, day: 3));
+      expect(tile('Invite staff').enabled, isTrue);
+      await tester.ensureVisible(find.text('Invite staff'));
+      await tester.tap(find.text('Invite staff'));
+      await tester.pumpAndSettle();
+      expect(writable.invites, 1);
+    });
+
+    testWidgets('onboarding after the trial: banner opens the license screen, no shop can be created',
+        (tester) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          _license(_status(LicenseKind.trial, day: 20)),
+          activeProfileProvider.overrideWith((_) => _FakeProfile(null)),
+          authRepositoryProvider.overrideWithValue(FakeAuth(enabled: false)),
+        ],
+        child: Consumer(
+            builder: (_, ref, _) =>
+                MaterialApp.router(theme: AppTheme.lightTheme, routerConfig: ref.watch(routerProvider))),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileTypeScreen), findsOneWidget);
+
+      // The business type cards ignore taps.
+      await tester.tap(find.text(BusinessType.values.first.icon), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileTypeScreen), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('readOnlyBanner')));
+      await tester.pumpAndSettle();
+      expect(find.text('Your 15-day trial has ended.'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileTypeScreen), findsOneWidget);
+    });
+
+    testWidgets('onboarding in a running trial shows no banner and the cards open the details', (tester) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          _license(_status(LicenseKind.trial, day: 3)),
+          activeProfileProvider.overrideWith((_) => _FakeProfile(null)),
+          authRepositoryProvider.overrideWithValue(FakeAuth(enabled: false)),
+        ],
+        child: Consumer(
+            builder: (_, ref, _) =>
+                MaterialApp.router(theme: AppTheme.lightTheme, routerConfig: ref.watch(routerProvider))),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('readOnlyBanner')), findsNothing);
+      await tester.tap(find.text(BusinessType.values.first.icon));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileTypeScreen), findsNothing);
+    });
+
+    testWidgets('returning to the app reads the license again, so an ended trial goes read-only',
+        (tester) async {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          licenseProvider.overrideWith((_) => _EndingLicense()),
+          routerProvider.overrideWithValue(
+              GoRouter(routes: [GoRoute(path: '/', builder: (_, _) => const Scaffold(body: ReadOnlyBanner()))])),
+        ],
+        child: const BusyBuddyApp(),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('readOnlyBanner')), findsNothing);
+
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('readOnlyBanner')), findsOneWidget);
+      expect(WriteGuard.allowed, isFalse);
     });
 
     testWidgets('the banner shows only when read-only and opens the license screen', (tester) async {

@@ -149,6 +149,7 @@ class SettingsScreen extends ConsumerWidget {
                 leading: const Icon(Icons.person_add_alt_1_rounded),
                 title: const Text('Invite staff'),
                 subtitle: const Text('Create a code a staff member enters to join this shop.'),
+                enabled: canWrite,
                 onTap: () => _invite(context, ref, profile),
               ),
               ListTile(

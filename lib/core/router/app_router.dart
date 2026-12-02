@@ -81,6 +81,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, _) => const ProfileTypeScreen(),
         routes: [
           GoRoute(path: 'join', builder: (_, _) => const JoinShopScreen()),
+          GoRoute(path: 'license', builder: (_, _) => const LicenseScreen(backPath: '/onboarding')),
           // Changes left from a shop the user no longer has access to.
           GoRoute(path: 'rejected', builder: (_, _) => const RejectedScreen(backPath: '/onboarding')),
           GoRoute(
