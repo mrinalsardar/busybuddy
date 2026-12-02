@@ -107,7 +107,10 @@ void main() {
     test('free text that a spreadsheet would run as a formula is defused; numbers are not touched', () {
       expect(csvText('=SUM(A1)'), "'=SUM(A1)");
       expect(csvText('+919876543210'), '+919876543210');
-      expect(csvText('+1 (555) 010-0199'), '+1 (555) 010-0199');
+      expect(csvText('+1 (555) 010-0199'), "'+1 (555) 010-0199");
+      expect(csvText('+1-555-0100'), "'+1-555-0100");
+      expect(csvText('-1-1'), "'-1-1");
+      expect(csvText('-1.2.3'), "'-1.2.3");
       expect(csvText('-5'), '-5');
       expect(csvText('-12.50'), '-12.50');
       expect(csvText('+'), "'+");
