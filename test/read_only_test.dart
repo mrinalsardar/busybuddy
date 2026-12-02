@@ -243,6 +243,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged, isNull);
 
+      await tester.ensureVisible(find.byKey(const Key('licenseTile')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('licenseTile')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('licenseReadOnly')), findsOneWidget);
@@ -367,7 +369,7 @@ void main() {
       addTearDown(router.dispose);
       Widget wrap(LicenseStatus status) => ProviderScope(
             key: UniqueKey(),
-            overrides: [_license(status)],
+            overrides: [_license(status), activeProfileProvider.overrideWith((_) => _FakeProfile(null))],
             child: MaterialApp.router(theme: AppTheme.lightTheme, routerConfig: router),
           );
 
@@ -387,7 +389,7 @@ void main() {
   group('license screen', () {
     Future<void> pump(WidgetTester tester, LicenseStatus status) async {
       await tester.pumpWidget(ProviderScope(
-        overrides: [_license(status)],
+        overrides: [_license(status), activeProfileProvider.overrideWith((_) => _FakeProfile(null))],
         child: MaterialApp(theme: AppTheme.lightTheme, home: const LicenseScreen()),
       ));
       await tester.pumpAndSettle();

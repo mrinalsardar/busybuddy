@@ -172,6 +172,19 @@ class SettingsScreen extends ConsumerWidget {
               onTap: () => confirmSignOut(context, ref),
             ),
           ],
+          if (isOwner) ...[
+            const SizedBox(height: 16),
+            _section(context, 'Your data'),
+            // Reads only, so it stays available in read-only mode.
+            ListTile(
+              key: const Key('exportTile'),
+              leading: const Icon(Icons.ios_share_rounded),
+              title: const Text('Export data'),
+              subtitle: const Text('Sales, stock, expenses, customers and suppliers as CSV files.'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.go('/settings/export'),
+            ),
+          ],
           const SizedBox(height: 16),
           _section(context, 'License'),
           ListTile(
