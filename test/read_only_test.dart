@@ -26,8 +26,11 @@ import 'test_db.dart';
 
 final _t0 = DateTime.utc(2026, 12, 1, 9);
 
-LicenseStatus _status(LicenseKind kind, {int day = 0}) => LicenseStatus(
-    kind: kind, trialEndsAt: _t0.add(const Duration(days: 15)), now: _t0.add(Duration(days: day)));
+LicenseStatus _status(LicenseKind kind, {int day = 0, bool signedIn = false}) => LicenseStatus(
+    kind: kind,
+    trialEndsAt: _t0.add(const Duration(days: 15)),
+    now: _t0.add(Duration(days: day)),
+    signedIn: signedIn);
 
 class _FakeLicense extends StateNotifier<AsyncValue<LicenseStatus>> implements LicenseNotifier {
   _FakeLicense(LicenseStatus? status)
@@ -57,7 +60,9 @@ void main() {
       ('one-time license', _status(LicenseKind.oneTime, day: 90), true),
       ('subscription', _status(LicenseKind.subscription, day: 90), true),
       ('staff', _status(LicenseKind.staff, day: 90), true),
-      ('none', _status(LicenseKind.none), false),
+      ('none, no account', _status(LicenseKind.none), false),
+      ('none, signed in (placeholder for server entitlement)', _status(LicenseKind.none, signedIn: true), true),
+      ('expired trial, signed in', _status(LicenseKind.trial, day: 20, signedIn: true), false),
       ('loading', null, true),
     ];
     for (final (name, status, expected) in cases) {

@@ -6,7 +6,6 @@ import 'package:busybuddy/core/db/rejected_changes.dart';
 import 'package:busybuddy/core/db/supabase_connector.dart';
 import 'package:busybuddy/core/models/models.dart';
 import 'package:busybuddy/core/providers/core_providers.dart';
-import 'package:busybuddy/core/providers/license_provider.dart';
 import 'package:busybuddy/core/router/app_router.dart';
 import 'package:busybuddy/core/theme/app_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -70,8 +69,6 @@ void main() {
     tester.view.devicePixelRatio = 2.5;
     addTearDown(tester.view.reset);
     final container = ProviderContainer(overrides: [
-      // A signed-in device without a license row is kind none, so read-only.
-      canWriteProvider.overrideWithValue(true),
       authRepositoryProvider.overrideWithValue(FakeAuth(user: 'user-1')),
       businessProfileDaoProvider.overrideWithValue(FakeProfileDao()
         ..profile = _shop
