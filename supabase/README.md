@@ -148,7 +148,10 @@ The PowerSync upload connector should map local changes as follows:
 - **Variant product to plain product**: deleting a product's last variant
   sets its `product.stock_qty` to 0, the sum of no variants, whatever the
   order of the deletes. In the same upload batch, after the deletes, insert a
-  `conversion` movement with the stock the user entered as `delta`.
+  `conversion` movement with the stock the user entered as `delta`, even
+  when it is 0 (see "Stock ledger": only the first conversion applies).
+- **Stock count**: a `correction` movement with the counted stock in
+  `counted_qty`, and the difference from the device's copy in `delta`.
 - **Profile**: `update_profile`, or a direct update by the owner.
 - **Products, variants, customers, expenses, suppliers**: direct
   insert/update/delete. Archive products (`archived = 1`) rather than
@@ -164,15 +167,50 @@ other way. A row is never updated or deleted.
 | `id` | Client-generated UUID. A retried upload of the same id changes nothing. |
 | `profile_id`, `product_id` | The shop and product. |
 | `variant_id` | The variant whose stock changes, or null for a product without variants. |
-| `delta` | Relative change: positive adds stock, negative removes it. |
+| `delta` | Relative change: positive adds stock, negative removes it. On a count, the difference from the device's copy; on a conversion, the stock entered. |
+| `counted_qty` | On a count (`correction`): the counted stock. Null otherwise, and on corrections from older app versions. Only a `correction` may set it. |
 | `reason` | `initial`, `restock`, `correction`, `sale` or `conversion`. |
 | `sale_id` | Set on `sale` movements written by `record_sale`. |
-| `created_by`, `created_at` | Defaults: the caller and now. |
+| `applied` | Set by the server: 1 if the movement changed stock when it was recorded, 0 if not (see below). Rows from before this column are 1. |
+| `created_by`, `created_at` | Defaults: the caller and now. `created_at` is the movement's time (see below). |
 
-The `stock_movement_apply` trigger applies each new row once, relatively, so
-concurrent devices do not overwrite each other. With a `variant_id`, it
-changes that variant, and the product's total follows. Without one, it changes
-a product that has no variants. Stock may go below zero.
+The `stock_movement_apply` trigger applies each new row once, before it is
+inserted (a retried id applies nothing). With a `variant_id`, it changes that
+variant, and the product's total follows. Without one, it changes a product
+that has no variants. Stock may go below zero.
+
+Devices work offline, so each movement is applied by its kind, not by the
+order it reaches the server:
+
+- **Relative** movements (`initial`, `restock`, `sale`, and a `correction`
+  without `counted_qty`, as older app versions send) add `delta`.
+- A **count** (a `correction` with `counted_qty`) sets the stock to
+  `counted_qty` plus the relative movements recorded at or after its time.
+  Two devices that count the same shelf at 8 end at 8, and a sale recorded
+  elsewhere after the count still comes off it.
+- A **conversion** sets the stock to its `delta` (plus later relative
+  movements), once each time the product loses its last variant: removing
+  the last variant makes the product due one conversion (the private
+  `conversion_due` table). The same conversion sent by a second device
+  changes nothing.
+- A count, or a relative movement, older than the latest applied count or
+  conversion of the same variant or plain product changes nothing: the count
+  already includes it. A sale made before a count and uploaded after it is
+  not taken off twice.
+
+A movement that changes nothing for these reasons is kept with `applied = 0`
+and raises no `stock_alert`. So the stock of a variant, or of a plain product
+since its last conversion, is always the latest applied count or conversion
+plus the applied relative movements recorded at or after it.
+
+Times: a movement's time is its `created_at`, which the device sets. A
+`sale` movement from `record_sale` takes its sale's `created_at`. A time later
+than the moment the server receives the movement is stored as that moment,
+so a device whose clock is ahead cannot make its count hide sales that
+reached the server after it. A clock that is behind cannot be detected: its
+movements look older than they are. Its count then has a sale made just
+before it taken off again, and its sale can be skipped as already counted by
+a count made just after it on another device.
 
 A movement is never rejected for stock reasons, so a change queued offline
 can never block a device's upload queue:

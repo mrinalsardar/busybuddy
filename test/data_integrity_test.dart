@@ -5,6 +5,7 @@ import 'package:powersync/powersync.dart';
 import 'package:busybuddy/core/dao/daos.dart';
 import 'package:busybuddy/core/db/data_exceptions.dart';
 import 'package:busybuddy/core/db/database_helper.dart';
+import 'package:busybuddy/core/db/db_time.dart';
 import 'package:busybuddy/core/models/models.dart';
 import 'package:busybuddy/core/providers/core_providers.dart';
 import 'package:busybuddy/core/router/app_router.dart';
@@ -218,18 +219,45 @@ void main() {
       expect((v.reason, v.delta, v.variantId), (StockMovementReason.initial, 5, variant.id));
     });
 
-    test('a changed stock is a correction of the difference', () async {
+    test('a changed stock is a count: the counted number and the difference', () async {
       await sell(plain, qty: 3);
       // The form shows 7 and the user enters 9.
       await ProductDao().saveWithVariants(plain.copyWith(stockQty: 9), isNew: false);
       await ProductDao().updateStock(plain.id, 4);
 
-      expect((await movements(plain.id)).map((m) => (m.reason, m.delta)), [
-        (StockMovementReason.initial, 10),
-        (StockMovementReason.correction, 2),
-        (StockMovementReason.correction, -5),
+      expect((await movements(plain.id)).map((m) => (m.reason, m.delta, m.countedQty)), [
+        (StockMovementReason.initial, 10, null),
+        (StockMovementReason.correction, 2, 9),
+        (StockMovementReason.correction, -5, 4),
       ]);
       expect(await stockOf(plain.id), 4);
+    });
+
+    // Movements another device recorded, as sync brings them.
+    Future<void> synced(String id, {int delta = 0, int? countedQty, required String reason, required DateTime at}) async =>
+        (await db).execute(
+            'INSERT INTO stock_movement (id, profile_id, product_id, delta, counted_qty, reason, created_at) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [id, profile.id, plain.id, delta, countedQty, reason, toDbTime(at)]);
+
+    test('a count sets the stock to the counted number plus the changes recorded after it', () async {
+      // Another device whose clock is ahead restocked "later".
+      await synced('other-restock', delta: 4, reason: 'restock', at: DateTime.now().add(const Duration(hours: 1)));
+
+      await ProductDao().updateStock(plain.id, 6);
+
+      expect(await stockOf(plain.id), 10);
+    });
+
+    test('a change recorded before the latest count changes nothing on the device', () async {
+      await synced('other-count',
+          delta: -2, countedQty: 8, reason: 'correction', at: DateTime.now().add(const Duration(hours: 1)));
+      await (await db).execute('UPDATE product SET stock_qty = 8 WHERE id = ?', [plain.id]);
+
+      await StockMovementDao().record(
+          profileId: profile.id, productId: plain.id, delta: 3, reason: StockMovementReason.restock);
+
+      expect(await stockOf(plain.id), 8);
     });
 
     // In a shop with variant support the form always passes a variant list,
@@ -285,8 +313,8 @@ void main() {
 
       await ProductDao().saveWithVariants(product, isNew: false, variants: [variant.copyWith(stockQty: 8)]);
 
-      expect((await movements(product.id)).skip(1).map((m) => (m.reason, m.delta, m.variantId)),
-          [(StockMovementReason.correction, 3, variant.id)]);
+      expect((await movements(product.id)).skip(1).map((m) => (m.reason, m.delta, m.countedQty, m.variantId)),
+          [(StockMovementReason.correction, 3, 8, variant.id)]);
       expect(await stockOf(product.id), 8);
     });
 
@@ -305,6 +333,16 @@ void main() {
       expect((await movements(product.id)).last.reason, StockMovementReason.conversion);
       expect((await movements(product.id)).last.delta, 12);
       expect(await stockOf(product.id), 12);
+    });
+
+    // Another device may convert the same product: the server applies only
+    // the first conversion, so one of 0 must reach it too.
+    test('removing the last variant records the conversion even at 0', () async {
+      await ProductDao().saveWithVariants(product.copyWith(stockQty: 0), isNew: false, variants: []);
+
+      final last = (await movements(product.id)).last;
+      expect((last.reason, last.delta), (StockMovementReason.conversion, 0));
+      expect(await stockOf(product.id), 0);
     });
 
     test('a sale changes stock locally but records no movement (the server does)', () async {

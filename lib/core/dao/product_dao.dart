@@ -39,8 +39,8 @@ class ProductDao extends BaseDao<Product> {
     return 1;
   }
 
-  /// Saves a product's fields; a changed stockQty becomes a `correction`
-  /// stock movement. See [saveWithVariants].
+  /// Saves a product's fields; a changed stockQty becomes a count (a
+  /// `correction` stock movement). See [saveWithVariants].
   @override
   Future<int> update(Product item, String id) async {
     if (await getById(id) == null) return 0;
@@ -107,8 +107,8 @@ class ProductDao extends BaseDao<Product> {
     return db.map((p) => p.category!).toSet().toList()..sort();
   }
 
-  /// Sets the stock of a product without variants, as a `correction` stock
-  /// movement of the difference.
+  /// Sets the stock of a product without variants to a counted [newQty], as a
+  /// count (a `correction` stock movement with the counted number).
   Future<void> updateStock(String productId, int newQty) async {
     await (await db).writeTransaction((tx) async {
       final row = await tx.getOptional('SELECT profile_id, stock_qty FROM product WHERE id = ?', [productId]);
@@ -122,6 +122,7 @@ class ProductDao extends BaseDao<Product> {
           profileId: row['profile_id'] as String,
           productId: productId,
           delta: delta,
+          countedQty: newQty,
           reason: StockMovementReason.correction);
     });
   }
@@ -147,11 +148,12 @@ class ProductDao extends BaseDao<Product> {
   ///
   /// Stock is never written directly: the form's stock values become
   /// stock_movement rows (see StockMovementDao). A new product or variant
-  /// starts at 0 with an `initial` movement; a changed value is a
-  /// `correction` of the difference. A product with variants has stock_qty =
-  /// sum of its variants' stock. When a product's last variants are removed,
-  /// its stock restarts at 0 and the product's stockQty is a `conversion`
-  /// movement.
+  /// starts at 0 with an `initial` movement; a changed value is a count (a
+  /// `correction` with the counted number). A product with variants has
+  /// stock_qty = sum of its variants' stock. When a product's last variants
+  /// are removed, its stock restarts at 0 and the product's stockQty is a
+  /// `conversion` movement, recorded even at 0: another device may convert the
+  /// same product, and the server applies only the first conversion.
   ///
   /// A changed [Product.imagePath] queues the file work for
   /// ProductImageStore: an upload of the new file and removal of the old one.
@@ -238,6 +240,7 @@ class ProductDao extends BaseDao<Product> {
       // A product without variants: its stock field is the stock.
       final int delta;
       final StockMovementReason reason;
+      int? countedQty;
       if (isNew) {
         delta = product.stockQty;
         reason = StockMovementReason.initial;
@@ -249,10 +252,15 @@ class ProductDao extends BaseDao<Product> {
         final current = (await tx.get('SELECT stock_qty FROM product WHERE id = ?', [product.id]))['stock_qty'] as int;
         delta = product.stockQty - current;
         reason = StockMovementReason.correction;
+        countedQty = product.stockQty;
       }
-      if (delta != 0) {
+      if (delta != 0 || reason == StockMovementReason.conversion) {
         await recordStockMovement(tx,
-            profileId: product.profileId, productId: product.id, delta: delta, reason: reason);
+            profileId: product.profileId,
+            productId: product.id,
+            delta: delta,
+            countedQty: countedQty,
+            reason: reason);
       }
   }
 
@@ -284,6 +292,7 @@ class ProductDao extends BaseDao<Product> {
             productId: product.id,
             variantId: variant.id,
             delta: delta,
+            countedQty: current == null ? null : variant.stockQty,
             reason: current == null ? StockMovementReason.initial : StockMovementReason.correction);
       }
     }

@@ -33,8 +33,8 @@ class ProductVariantDao extends BaseDao<ProductVariant> {
     return 1;
   }
 
-  /// Saves a variant's fields; a changed stockQty becomes a `correction`
-  /// stock movement of the difference.
+  /// Saves a variant's fields; a changed stockQty becomes a count (a
+  /// `correction` stock movement with the counted number).
   @override
   Future<int> update(ProductVariant item, String id) async {
     return (await db).writeTransaction((tx) async {
@@ -48,6 +48,7 @@ class ProductVariantDao extends BaseDao<ProductVariant> {
             productId: item.productId,
             variantId: id,
             delta: delta,
+            countedQty: item.stockQty,
             reason: StockMovementReason.correction);
       }
       return 1;

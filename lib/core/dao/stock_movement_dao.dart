@@ -4,13 +4,22 @@ import '../db/base_dao.dart';
 import '../models/stock_movement.dart';
 
 /// The stock ledger. Stock is never set directly: every change (opening
-/// stock, restock, correction, variant-to-plain conversion) is a new
+/// stock, restock, count, variant-to-plain conversion) is a new
 /// stock_movement row, which uploads with a unique id so the server applies it
-/// exactly once, relative to whatever other devices did. The server computes
-/// stock_qty from the movements; the client never uploads it.
+/// exactly once. The server computes stock_qty from the movements; the client
+/// never uploads it.
+///
+/// Opening stock, restocks and sales are relative, so they add up whatever
+/// other devices did. A count (a correction with countedQty) sets the stock
+/// to the counted number plus the relative movements recorded at or after
+/// it, so two devices counting the same shelf agree. A conversion also sets
+/// the stock; the server applies it once per removal of the variants. A
+/// relative movement or count older than the latest count or conversion
+/// changes nothing: that count already includes it. See supabase/README.md
+/// ("Stock ledger").
 ///
 /// So the device shows a change at once, [recordStockMovement] also applies
-/// the movement to the local stock_qty, the way the server's
+/// the movement to the local stock_qty by the same rule, as the server's
 /// stock_movement_apply trigger does. The next sync replaces the local value
 /// with the server's.
 class StockMovementDao extends BaseDao<StockMovement> {
@@ -30,17 +39,23 @@ class StockMovementDao extends BaseDao<StockMovement> {
     return 1;
   }
 
-  /// Records a stock change, e.g. a restock (positive [delta]) or a
-  /// correction, for [variantId] or, if null, a product without variants.
+  /// Records a stock change, e.g. a restock (positive [delta]) or a count
+  /// ([countedQty]), for [variantId] or, if null, a product without variants.
   Future<void> record({
     required String profileId,
     required String productId,
     String? variantId,
     required int delta,
+    int? countedQty,
     required StockMovementReason reason,
   }) async {
     await (await db).writeTransaction((tx) => recordStockMovement(tx,
-        profileId: profileId, productId: productId, variantId: variantId, delta: delta, reason: reason));
+        profileId: profileId,
+        productId: productId,
+        variantId: variantId,
+        delta: delta,
+        countedQty: countedQty,
+        reason: reason));
   }
 
   @override
@@ -56,13 +71,16 @@ class StockMovementDao extends BaseDao<StockMovement> {
 }
 
 /// Inserts a movement and applies it to the local stock (see
-/// [StockMovementDao]). For use inside a write transaction.
+/// [StockMovementDao]). A count passes the counted stock as [countedQty] and
+/// the difference from the local stock as [delta]. For use inside a write
+/// transaction.
 Future<void> recordStockMovement(
   SqliteWriteContext tx, {
   required String profileId,
   required String productId,
   String? variantId,
   required int delta,
+  int? countedQty,
   required StockMovementReason reason,
 }) =>
     _insertAndApply(
@@ -73,12 +91,18 @@ Future<void> recordStockMovement(
           productId: productId,
           variantId: variantId,
           delta: delta,
+          countedQty: countedQty,
           reason: reason,
           createdAt: DateTime.now(),
         ));
 
+/// The same test as the server's private.is_stock_reset, in SQL over a
+/// stock_movement row.
+const _isReset = "(reason = 'conversion' OR (reason = 'correction' AND counted_qty IS NOT NULL))";
+
 Future<void> _insertAndApply(SqliteWriteContext tx, StockMovement m) async {
-  await insertRow(tx, 'stock_movement', m.toMap());
+  final row = m.toMap();
+  await insertRow(tx, 'stock_movement', row);
 
   // Mirrors stock_movement_apply: a movement for a variant of the product
   // changes that variant, and the product total follows; one without a
@@ -91,11 +115,41 @@ Future<void> _insertAndApply(SqliteWriteContext tx, StockMovement m) async {
     final variant = await tx.getOptional(
         'SELECT id FROM product_variant WHERE id = ? AND product_id = ?', [m.variantId, m.productId]);
     if (variant == null) return;
-    await tx.execute(
-        'UPDATE product_variant SET stock_qty = stock_qty + ? WHERE id = ?', [m.delta, m.variantId]);
+  } else if (await hasVariants(tx, m.productId)) {
+    return;
+  }
+
+  // The movements of the same variant, or of the product without variants.
+  const target = 'product_id = ? AND variant_id IS ? AND id <> ?';
+  final targetArgs = [m.productId, m.variantId, m.id];
+  final at = row['created_at'] as String;
+  final reset = m.reason == StockMovementReason.conversion ||
+      (m.reason == StockMovementReason.correction && m.countedQty != null);
+  // Times are toDbTime text, so they compare as text.
+  final newer = await tx.getOptional(
+      'SELECT 1 FROM stock_movement WHERE $target AND $_isReset AND '
+      '(created_at > ? OR (? AND created_at = ? AND id > ?))',
+      [...targetArgs, at, reset ? 1 : 0, at, m.id]);
+  if (newer != null) return; // An already recorded count includes it.
+
+  final String set;
+  final List<Object?> args;
+  if (reset) {
+    final after = (await tx.get(
+        'SELECT COALESCE(SUM(delta), 0) AS sum FROM stock_movement WHERE $target AND NOT $_isReset '
+        'AND created_at >= ?',
+        [...targetArgs, at]))['sum'] as int;
+    set = 'stock_qty = ?';
+    args = [(m.countedQty ?? m.delta) + after];
+  } else {
+    set = 'stock_qty = stock_qty + ?';
+    args = [m.delta];
+  }
+  if (m.variantId != null) {
+    await tx.execute('UPDATE product_variant SET $set WHERE id = ?', [...args, m.variantId]);
     await syncVariantStockTotal(tx, m.productId);
-  } else if (!await hasVariants(tx, m.productId)) {
-    await tx.execute('UPDATE product SET stock_qty = stock_qty + ? WHERE id = ?', [m.delta, m.productId]);
+  } else {
+    await tx.execute('UPDATE product SET $set WHERE id = ?', [...args, m.productId]);
   }
 }
 
