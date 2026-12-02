@@ -10,6 +10,7 @@ import 'core/images/image_providers.dart';
 import 'core/images/product_image_store.dart';
 import 'core/db/sync_session.dart';
 import 'core/providers/core_providers.dart';
+import 'core/providers/license_provider.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_mode_provider.dart';
 import 'core/router/app_router.dart';
@@ -83,6 +84,8 @@ class BusyBuddyApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(routerProvider);
+    // Starts the trial on the first launch. Nothing is gated on it yet.
+    ref.watch(licenseProvider);
 
     return MaterialApp.router(
       title: 'BusyBuddy',

@@ -233,6 +233,21 @@ const schema = Schema([
     Column.text('user_id'),
     Column.text('email'),
   ]),
+  // Local only: this device's license (one row, see LicenseStore): when the
+  // 15-day trial started and what kind of license the device has. Cleared with
+  // the data, so it is not in SharedPreferences, which outlives a sign-out.
+  Table.localOnly('license_state', [
+    // First launch of the app, UTC. The trial ends 15 days later.
+    Column.text('first_launch_at'),
+    // The latest wall-clock time seen, UTC: a clock moved back cannot extend the trial.
+    Column.text('max_seen_at'),
+    // trial | one_time | subscription | staff | none
+    Column.text('kind'),
+    // Billing token of a purchase (set by a later phase).
+    Column.text('purchase_token'),
+    // When the purchase was last checked with the store, UTC (later phase).
+    Column.text('verified_at'),
+  ]),
   // Local only: product image files still to upload to, or delete from,
   // Supabase Storage (see ProductImageStore). PowerSync syncs rows, not files.
   Table.localOnly('image_queue', [
