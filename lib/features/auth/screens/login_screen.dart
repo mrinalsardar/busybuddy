@@ -74,106 +74,112 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final flow = ref.watch(accountFlowProvider);
     final canGoBack = flow != null && ref.watch(accountModeProvider) == false;
-    return Scaffold(
-      appBar: canGoBack
-          ? AppBar(
-              leading: IconButton(
-                key: const Key('loginBack'),
-                icon: const Icon(Icons.arrow_back_rounded),
-                onPressed: () => ref.read(accountFlowProvider.notifier).end(),
-              ),
-            )
-          : null,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(height: canGoBack ? 8 : 64),
-              Text(flow == AccountFlow.join ? 'Sign in to\njoin a shop' : 'Sign in to\nBusyBuddy',
-                  style: TextStyle(
-                      fontSize: 34,
-                      fontWeight: FontWeight.w800,
-                      color: context.colors.textPrimary,
-                      height: 1.15)),
-              const SizedBox(height: 8),
-              Text(
-                _codeSent
-                    ? 'We emailed a code to $_email.'
-                    : flow == AccountFlow.join
-                        ? 'Then enter the invite code from the shop owner. We email you a one-time code. '
-                            'No password needed.'
-                        : 'We email you a one-time code. No password needed.',
-                style: TextStyle(fontSize: 15, color: context.colors.textSecondary),
-              ),
-              const SizedBox(height: 32),
-              if (!_codeSent)
-                TextField(
-                  key: const Key('email'),
-                  controller: _emailCtrl,
-                  enabled: !_busy,
-                  keyboardType: TextInputType.emailAddress,
-                  autofillHints: const [AutofillHints.email],
-                  decoration: const InputDecoration(
-                    hintText: 'you@example.com',
-                    prefixIcon: Icon(Icons.mail_outline_rounded),
-                  ),
-                  onSubmitted: (_) => _sendCode(),
-                )
-              else
-                TextField(
-                  key: const Key('code'),
-                  controller: _codeCtrl,
-                  enabled: !_busy,
-                  keyboardType: TextInputType.number,
-                  autofillHints: const [AutofillHints.oneTimeCode],
-                  decoration: const InputDecoration(
-                    hintText: 'Code',
-                    prefixIcon: Icon(Icons.pin_outlined),
-                  ),
-                  onSubmitted: (_) => _verify(),
+    return PopScope(
+      canPop: !canGoBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) ref.read(accountFlowProvider.notifier).end();
+      },
+      child: Scaffold(
+        appBar: canGoBack
+            ? AppBar(
+                leading: IconButton(
+                  key: const Key('loginBack'),
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  onPressed: () => ref.read(accountFlowProvider.notifier).end(),
                 ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(_error!, style: TextStyle(color: context.colors.error)),
-              ],
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: ElevatedButton(
-                  onPressed: _busy ? null : (_codeSent ? _verify : _sendCode),
-                  child: _busy
-                      ? SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(strokeWidth: 2.5, color: context.colors.buttonSpinner))
-                      : Text(_codeSent ? 'Verify' : 'Send code'),
-                ),
-              ),
-              if (_codeSent) ...[
+              )
+            : null,
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(height: canGoBack ? 8 : 64),
+                Text(flow == AccountFlow.join ? 'Sign in to\njoin a shop' : 'Sign in to\nBusyBuddy',
+                    style: TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w800,
+                        color: context.colors.textPrimary,
+                        height: 1.15)),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    TextButton(
-                      onPressed: _busy ? null : _sendCode,
-                      child: const Text('Resend code'),
-                    ),
-                    TextButton(
-                      onPressed: _busy
-                          ? null
-                          : () => setState(() {
-                                _codeSent = false;
-                                _codeCtrl.clear();
-                                _error = null;
-                              }),
-                      child: const Text('Change email'),
-                    ),
-                  ],
+                Text(
+                  _codeSent
+                      ? 'We emailed a code to $_email.'
+                      : flow == AccountFlow.join
+                          ? 'Then enter the invite code from the shop owner. We email you a one-time code. '
+                              'No password needed.'
+                          : 'We email you a one-time code. No password needed.',
+                  style: TextStyle(fontSize: 15, color: context.colors.textSecondary),
                 ),
+                const SizedBox(height: 32),
+                if (!_codeSent)
+                  TextField(
+                    key: const Key('email'),
+                    controller: _emailCtrl,
+                    enabled: !_busy,
+                    keyboardType: TextInputType.emailAddress,
+                    autofillHints: const [AutofillHints.email],
+                    decoration: const InputDecoration(
+                      hintText: 'you@example.com',
+                      prefixIcon: Icon(Icons.mail_outline_rounded),
+                    ),
+                    onSubmitted: (_) => _sendCode(),
+                  )
+                else
+                  TextField(
+                    key: const Key('code'),
+                    controller: _codeCtrl,
+                    enabled: !_busy,
+                    keyboardType: TextInputType.number,
+                    autofillHints: const [AutofillHints.oneTimeCode],
+                    decoration: const InputDecoration(
+                      hintText: 'Code',
+                      prefixIcon: Icon(Icons.pin_outlined),
+                    ),
+                    onSubmitted: (_) => _verify(),
+                  ),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!, style: TextStyle(color: context.colors.error)),
+                ],
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 56,
+                  child: ElevatedButton(
+                    onPressed: _busy ? null : (_codeSent ? _verify : _sendCode),
+                    child: _busy
+                        ? SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(strokeWidth: 2.5, color: context.colors.buttonSpinner))
+                        : Text(_codeSent ? 'Verify' : 'Send code'),
+                  ),
+                ),
+                if (_codeSent) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      TextButton(
+                        onPressed: _busy ? null : _sendCode,
+                        child: const Text('Resend code'),
+                      ),
+                      TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () => setState(() {
+                                  _codeSent = false;
+                                  _codeCtrl.clear();
+                                  _error = null;
+                                }),
+                        child: const Text('Change email'),
+                      ),
+                    ],
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

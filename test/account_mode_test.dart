@@ -240,6 +240,27 @@ void main() {
       expect(find.text('Sign out'), findsOneWidget);
     });
 
+    for (final codeSent in [false, true]) {
+      testWidgets('sign in: system back on the ${codeSent ? 'code' : 'email'} step returns to onboarding',
+          (tester) async {
+        await pumpApp(tester);
+        await tester.tap(find.text('Sign in'));
+        await settle(tester);
+        if (codeSent) {
+          await tester.enterText(find.byKey(const Key('email')), 'staff@example.com');
+          await tester.tap(find.text('Send code'));
+          await settle(tester);
+        }
+        expect(find.byKey(Key(codeSent ? 'code' : 'email')), findsOneWidget);
+
+        await tester.binding.handlePopRoute();
+        await settle(tester);
+        expect(find.byType(LoginScreen), findsNothing);
+        expect(find.byType(ProfileTypeScreen), findsOneWidget);
+        expect(container.read(accountFlowProvider), isNull);
+      });
+    }
+
     testWidgets('join a shop: sign in, the invite code, staff, no trial', (tester) async {
       await pumpApp(tester);
       await tester.tap(find.text('Have an invite code?'));
