@@ -55,21 +55,26 @@ class _JoinShopScreenState extends ConsumerState<JoinShopScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () {
-            // Otherwise the router brings a user who signed in to join back here.
-            ref.read(accountFlowProvider.notifier).end();
-            context.go('/onboarding');
-          },
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) ref.read(accountFlowProvider.notifier).end();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded),
+            onPressed: () {
+              // Otherwise the router brings a user who signed in to join back here.
+              ref.read(accountFlowProvider.notifier).end();
+              context.go('/onboarding');
+            },
+          ),
         ),
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: _joined ? _waiting() : _form(),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: _joined ? _waiting() : _form(),
+          ),
         ),
       ),
     );

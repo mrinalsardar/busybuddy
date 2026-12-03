@@ -9,6 +9,7 @@ import 'package:busybuddy/core/theme/app_theme.dart';
 import 'package:busybuddy/features/auth/screens/login_screen.dart';
 import 'package:busybuddy/features/auth/screens/syncing_screen.dart';
 import 'package:busybuddy/features/home/home_shell.dart';
+import 'package:busybuddy/features/profile/screens/business_details_screen.dart';
 import 'package:busybuddy/features/profile/screens/join_shop_screen.dart';
 import 'package:busybuddy/features/profile/screens/profile_type_screen.dart';
 import 'package:busybuddy/features/settings/screens/settings_screen.dart';
@@ -281,6 +282,29 @@ void main() {
       await settle(tester);
       expect(find.byType(JoinShopScreen), findsNothing);
       expect(find.byType(ProfileTypeScreen), findsOneWidget);
+    });
+
+    testWidgets('join a shop: system back ends the flow, so a new shop can be created', (tester) async {
+      await pumpApp(tester);
+      await tester.tap(find.text('Have an invite code?'));
+      await settle(tester);
+      await signInWithCode(tester);
+      status.add(SyncState(lastSyncedAt: DateTime(2026, 1, 1)));
+      await settle(tester);
+      expect(find.byType(JoinShopScreen), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(find.byType(JoinShopScreen), findsNothing);
+      expect(find.byType(ProfileTypeScreen), findsOneWidget);
+      expect(container.read(accountFlowProvider), isNull);
+
+      await tester.ensureVisible(find.text('Shoes'));
+      await settle(tester);
+      await tester.tap(find.text('Shoes'));
+      await settle(tester);
+      expect(find.byType(BusinessDetailsScreen), findsOneWidget);
+      expect(find.byType(JoinShopScreen), findsNothing);
     });
 
     testWidgets('signing out ends the flow: the device is local again', (tester) async {
