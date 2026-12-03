@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/db/license_state.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/providers/license_provider.dart';
 import '../../../core/theme/app_colors.dart';
@@ -18,6 +19,12 @@ class ProfileTypeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final signedIn = ref.watch(authProvider) != null;
+    // A device without an account can sign in to join a shop or use an
+    // existing account, given a backend. Not a one-time device: that license
+    // is local only.
+    final canSignIn = !signedIn &&
+        ref.watch(authRepositoryProvider).enabled &&
+        ref.watch(licenseProvider).value?.kind != LicenseKind.oneTime;
     final lostShop = ref.watch(lostShopProvider);
     final unsaved = signedIn ? ref.watch(unsentCountProvider) : 0;
     final canWrite = ref.watch(canWriteProvider);
@@ -73,7 +80,9 @@ class ProfileTypeScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'This permanently configures your app features.',
+                      canSignIn
+                          ? 'Start a new shop on this phone. Its type permanently configures your app features.'
+                          : 'This permanently configures your app features.',
                       style: TextStyle(
                         fontWeight: FontWeight.w400,
                         fontSize: 15,
@@ -110,7 +119,23 @@ class ProfileTypeScreen extends ConsumerWidget {
                   }).toList(),
                 ),
               ),
-              // Only with a backend account: staff join a shop that exists.
+              // Staff join a shop that exists, with a backend account.
+              if (canSignIn)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    TextButton(
+                      key: const Key('startJoin'),
+                      onPressed: () => ref.read(accountFlowProvider.notifier).start(AccountFlow.join),
+                      child: const Text('Have an invite code?'),
+                    ),
+                    TextButton(
+                      key: const Key('startSignIn'),
+                      onPressed: () => ref.read(accountFlowProvider.notifier).start(AccountFlow.signIn),
+                      child: const Text('Sign in'),
+                    ),
+                  ],
+                ),
               if (signedIn)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,

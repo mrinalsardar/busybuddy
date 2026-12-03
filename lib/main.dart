@@ -18,7 +18,10 @@ import 'core/router/app_router.dart';
 // Backend config, passed at build time from a gitignored env/<env>.json (public
 // values only; see env/example.json):
 //   flutter run --flavor qa --dart-define-from-file=env/qa.json
-// Without them the app runs on the local database only.
+// Release builds always pass them. Whether a device uses the backend is decided
+// at run time (account mode, see isAccountMode): a trial or one-time device runs
+// on the local database only, without sign-in. Without the values every device
+// runs locally.
 const _supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 const _supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 const _powerSyncUrl = String.fromEnvironment('POWERSYNC_URL');
@@ -58,9 +61,10 @@ Future<SharedPreferences?> _loadPreferences() async {
   }
 }
 
-/// Starts Supabase Auth and syncing when a backend is configured. Returns
-/// null when it is not, or cannot start: the app then runs on the local
-/// database only, without sign-in.
+/// Starts Supabase Auth when a backend is configured, and syncing for a device
+/// in account mode (see [SyncSession]). Returns null when no backend is
+/// configured, or it cannot start: the app then runs on the local database
+/// only, without sign-in.
 Future<({AuthRepository auth, ProductImageStore images})?> _initAuth() async {
   if (_supabaseUrl.isEmpty || _supabaseAnonKey.isEmpty || _powerSyncUrl.isEmpty) return null;
   try {

@@ -65,6 +65,30 @@ class LicenseStatus {
   bool get canWrite => hasAccess || signedInPendingEntitlement;
 }
 
+/// Account mode: the device's shop lives in a backend account and syncs, and
+/// the app needs a signed-in user (signed out, it waits at /login). Otherwise
+/// the device is local only: no sign-in, no sync.
+///
+/// Never without a [backend]. With one: a device [signedIn] (a session exists,
+/// including one held by an owner conflict), or one whose license [kind] is an
+/// account kind (see [LicenseKind.isAccount]) even while signed out, e.g. after
+/// a forced sign-out that kept its data. A trial or one-time device, and a
+/// fresh install ([kind] null), are local.
+bool isAccountMode({required bool backend, required bool signedIn, required LicenseKind? kind}) =>
+    backend && (signedIn || (kind?.isAccount ?? false));
+
+/// [isAccountMode] for this device now; null while the license is loading and
+/// no session decides it. A license that cannot be read counts as a fresh
+/// install.
+final accountModeProvider = Provider<bool?>((ref) {
+  final backend = ref.watch(authRepositoryProvider).enabled;
+  final signedIn = ref.watch(authProvider) != null || ref.watch(ownerConflictProvider) != null;
+  if (!backend || signedIn) return isAccountMode(backend: backend, signedIn: signedIn, kind: null);
+  final license = ref.watch(licenseProvider);
+  if (license.isLoading && !license.hasValue) return null;
+  return isAccountMode(backend: backend, signedIn: false, kind: license.value?.kind);
+});
+
 /// Test aid for debug and dev builds: sets the kind or moves the trial clock
 /// without touching the stored row. See [debugLicenseOverrideAllowed].
 class LicenseDebugOverride {
@@ -114,6 +138,8 @@ final licenseProvider = StateNotifierProvider<LicenseNotifier, AsyncValue<Licens
   ref.listen<BusinessProfile?>(lostShopProvider, (_, next) {
     if (next != null) notifier.clear();
   });
+  ref.listen(authProvider, (_, _) => notifier.refresh());
+  ref.listen(ownerConflictProvider, (_, _) => notifier.refresh());
   return notifier;
 });
 

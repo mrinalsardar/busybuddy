@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:busybuddy/core/db/database_helper.dart';
 import 'package:busybuddy/core/db/license_state.dart';
+import 'package:busybuddy/core/db/local_owner.dart';
 import 'package:busybuddy/core/db/sync_session.dart';
 import 'package:busybuddy/core/providers/core_providers.dart';
 import 'package:busybuddy/core/providers/license_provider.dart';
@@ -131,6 +132,31 @@ void main() {
       expect(stored!.kind, LicenseKind.staff);
     });
 
+    test('a signed-out device whose data an account owns gets kind none, not a trial', () async {
+      await LocalOwner.write(await DatabaseHelper().database, 'u1', 'owner@example.com');
+      final s = status(await notifier(() => _t0));
+      expect(s.kind, LicenseKind.none);
+      expect(s.trialExpired, isFalse);
+      expect((await LicenseStore.read(await DatabaseHelper().database))!.kind, LicenseKind.none);
+    });
+
+    test('a stored trial on a signed-out device whose data an account owns becomes none', () async {
+      await notifier(() => _t0);
+      await LocalOwner.write(await DatabaseHelper().database, 'u1', 'owner@example.com');
+      final s = status(await notifier(() => _t0.add(const Duration(days: 1))));
+      expect(s.kind, LicenseKind.none);
+      final stored = await LicenseStore.read(await DatabaseHelper().database);
+      expect(stored!.kind, LicenseKind.none);
+      expect(stored.firstLaunchAt, _t0);
+      expect(stored.maxSeenAt, _t0.add(const Duration(days: 1)));
+    });
+
+    test('a signed-out device with no account data still starts a trial', () async {
+      final s = status(await notifier(() => _t0));
+      expect(s.kind, LicenseKind.trial);
+      expect((await LicenseStore.read(await DatabaseHelper().database))!.kind, LicenseKind.trial);
+    });
+
     test('marking staff keeps a purchased license', () async {
       final n = await notifier(() => _t0);
       await (await DatabaseHelper().database).execute("UPDATE license_state SET kind = 'one_time'");
@@ -203,6 +229,32 @@ void main() {
       await until(() => !identical(container.read(licenseProvider), before));
       expect(kind(), LicenseKind.none);
       expect((await LicenseStore.read(db))!.kind, LicenseKind.none);
+    });
+  });
+
+  group('sign-in', () {
+    test('a signed-out account device becomes writable as soon as it signs in', () async {
+      await LicenseStore.load(await DatabaseHelper().database,
+          DateTime.now().toUtc().add(const Duration(hours: 1)),
+          signedIn: true);
+      final auth = FakeAuth();
+      final container = ProviderContainer(overrides: [
+        authRepositoryProvider.overrideWithValue(auth),
+        businessProfileDaoProvider.overrideWithValue(FakeProfileDao()),
+        syncStateProvider.overrideWith((_) => const Stream.empty()),
+      ]);
+      addTearDown(container.dispose);
+      container.listen(licenseProvider, (_, _) {});
+      LicenseStatus? current() => container.read(licenseProvider).value;
+      await until(() => current() != null);
+      // The row's own change notification arrives late; let it pass first.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(current()!.kind, LicenseKind.none);
+      expect(current()!.canWrite, isFalse);
+
+      await auth.verifyOtp('staff@example.com', '123456');
+      await until(() => current()!.signedIn);
+      expect(current()!.canWrite, isTrue);
     });
   });
 

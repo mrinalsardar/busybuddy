@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:powersync/powersync.dart' show PowerSyncDatabase;
+
 import 'database_helper.dart';
+import 'license_state.dart';
 import 'local_owner.dart';
 import 'supabase_connector.dart';
 
@@ -26,6 +29,11 @@ class OwnerConflict {
 /// the new account starts fresh. A queue with unsynced changes is never
 /// discarded silently: syncing stays off and [conflict] is set until the user
 /// calls [discardPendingChanges] or [leaveForPreviousAccount].
+///
+/// Only a device in account mode syncs. A local-only device (a one-time
+/// license, or a trial with a shop of its own) never connects: a session on it
+/// is signed out again, so its shop is not uploaded or claimed by an account
+/// (see [mayUseAccount]).
 ///
 /// The app never waits for this: it works on the local database, and local
 /// changes queue for upload until the device is signed in and online.
@@ -119,6 +127,15 @@ class SyncSession {
       return;
     }
     final db = await DatabaseHelper().database;
+    if (!await mayUseAccount(db)) {
+      _connected = false;
+      _setConflict(null);
+      _users.add(null);
+      // Removes the session on the device at once; the server call may fail
+      // offline, which changes nothing here.
+      unawaited(_client.auth.signOut().catchError((Object e) => debugPrint('Sign-out failed: $e')));
+      return;
+    }
     final owner = await LocalOwner.read(db);
     if (owner == null || owner.userId == user.id) {
       if (owner == null || owner.email != user.email) await LocalOwner.write(db, user.id, user.email);
@@ -133,6 +150,7 @@ class SyncSession {
       return;
     }
     _setConflict(null);
+    await LicenseStore.endTrialForAccount(db);
     await _connect();
     _users.add(user.id);
   }
@@ -151,6 +169,19 @@ class SyncSession {
     if (_connected) return;
     _connected = true;
     await _connectDatabase();
+  }
+
+  /// Whether an account may use the local data and sync it. Not on a
+  /// one-time device (local only), and not on a trial device with a shop that
+  /// no account owns yet: moving such a shop to an account is the subscribe
+  /// flow, not a sign-in. A trial device with no shop may sign in (then it
+  /// leaves the trial, see [LicenseStore.endTrialForAccount]), and so may a
+  /// device whose data an account already owns.
+  static Future<bool> mayUseAccount(PowerSyncDatabase db) async {
+    final kind = (await LicenseStore.read(db))?.kind;
+    if (kind == LicenseKind.oneTime) return false;
+    if (kind != LicenseKind.trial) return true;
+    return await LocalOwner.read(db) != null || await db.getOptional('SELECT 1 FROM business_profile LIMIT 1') == null;
   }
 
   void _setConflict(OwnerConflict? conflict) {

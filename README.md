@@ -1,18 +1,18 @@
 # BusyBuddy
 
-BusyBuddy is a local-first retail point-of-sale (POS) and inventory app for small shops, built with Flutter. A shop owner and their staff can ring up sales, track stock and see sales history on a phone. The app works fully offline. When a backend is configured, it signs users in and syncs each shop's data between devices.
+BusyBuddy is a local-first retail point-of-sale (POS) and inventory app for small shops, built with Flutter. A shop owner and their staff can ring up sales, track stock and see sales history on a phone. The app works fully offline. A new shop lives on the phone only, with no account. When a backend is configured, a device can instead sign in to an account, or join a shop as staff, and then syncs the shop's data between devices.
 
 ## Features
 
 The app modules live under `lib/features/`:
 
 - **Onboarding and shop profile** (`profile`): create a shop, choose its type (`shoes`, `fashion`, `grocery` or `general`), currency and decimal places (fixed once the shop is created), or join an existing shop with an invite code.
-- **Sign-in** (`auth`): sign in with an emailed one-time code. Only available when a backend is configured (see [Backend](#backend)).
+- **Sign-in** (`auth`): sign in with an emailed one-time code. Only available when a backend is configured (see [Backend](#backend)). A new device chooses at the start: start a new shop on this phone (local only, no sign-in, with the free trial), join a shop with an invite code from its owner (sign in, then enter the code; a staff device has no trial and needs no license of its own), or sign in to an existing account. Only a device with an account syncs. If its session ends, it asks to sign in again; signing out removes the shop from the device, which then starts over. A phone with a local shop cannot sign in: moving that shop to an account is not available yet.
 - **Inventory** (`inventory`): add, edit, search and filter products, with optional variants and expiry dates depending on the shop type. Products are archived, not deleted, once they have been sold. Stock changes are recorded as stock movements.
 - **Point of sale** (`sales`): build a cart, edit the price of a line and charge the sale. Open cart lines pick up product name changes. A changed product price does not change a line's price: the line shows "Price is now X", which you can tap to use the new price. A line whose product is archived or deleted, or whose variant is deleted, shows "No longer available". Its quantity cannot be raised and the sale cannot be charged until the line is removed or the product is restored. Selling beyond stock is rejected unless the shop allows it.
 - **Sales history** (`sales`): list of recorded sales; tap a sale to see its line items, payment and totals.
 - **Settings** (`settings`): choose a Light, Dark or System theme (System, the default, follows the device setting; the choice is saved on the device, is not synced, and staff can change it too), allow selling beyond stock, currency and decimal places (shown read-only), staff invite codes, and a Manage staff screen that lists who has access and the unused invite codes and removes staff or cancels codes (owner only, needs a connection), and sign-out. Sign-out warns first if changes or product pictures have not uploaded yet, or if the server refused changes.
-- **License** (`license`): a new install gets a 15-day free trial. The License screen (Settings > License) shows the days left; buying a one-time license or a monthly subscription is not available yet. When the trial ends with no license, the app becomes read-only: sales, stock and products can still be viewed, but no sale or change can be recorded, and a banner above the tabs links to the License screen. The owner can still export the shop's data. A device signed in to a backend account with no license of its own stays writable for now.
+- **License** (`license`): a new install gets a 15-day free trial, which ends if the device signs in to an account. The License screen (Settings > License) shows the days left; buying a one-time license or a monthly subscription is not available yet. When the trial ends with no license, the app becomes read-only: sales, stock and products can still be viewed, but no sale or change can be recorded, and a banner above the tabs links to the License screen. The owner can still export the shop's data. A device signed in to a backend account with no license of its own stays writable for now.
 - **Export** (`export`): the shop owner can save the shop's sales, sale items, stock, expenses, customers and suppliers as CSV files (Settings > Export data, also linked from the License screen) and send or save them through the system share sheet. Amounts are in the shop's currency. Export works in read-only mode.
 - **Not saved online** (`sync`): changes the server refused for good, and later changes that wait for them (such as sales of a refused product), are kept on the device and listed here. A banner above the tabs shows while there are any. Each can be sent again or deleted with what waits for it. A refused new product can usually also be corrected and sent.
 - **Removed from a shop**: a staff member the owner removed loses the shop at their device's next sync. That sync first sends the device's waiting changes; the server refuses them, and they stay under Not saved online. The device then deletes its copy of the shop's data and returns to the start screen, which says the user no longer has access to the shop. It also lists the changes that were not saved, with a link to review them. If the owner invites the user again, those changes can be sent again.
@@ -265,7 +265,7 @@ The **Deploy backend** GitHub Actions workflow (`.github/workflows/deploy.yml`) 
 
 ```
 lib/
-  main.dart        entry point; starts Supabase and sync only if configured
+  main.dart        entry point; starts Supabase if configured; only account devices sync
   core/            auth, database (schema, PowerSync, upload connector), DAOs,
                    models, providers, router, theme and utilities
   features/        screens and providers: auth, home, inventory, profile,
