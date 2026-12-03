@@ -37,14 +37,16 @@ class _JoinShopScreenState extends ConsumerState<JoinShopScreen> {
       setState(() => _error = 'Enter the invite code');
       return;
     }
+    final auth = ref.read(authRepositoryProvider);
+    final license = ref.read(licenseProvider.notifier);
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await ref.read(authRepositoryProvider).joinShop(code);
+      await auth.joinShop(code);
       // Recorded in the background: the screen does not wait for the database.
-      unawaited(ref.read(licenseProvider.notifier).markStaff());
+      unawaited(license.markStaff());
       if (mounted) setState(() => _joined = true);
     } on AuthFailure catch (e) {
       if (mounted) setState(() => _error = e.message);
