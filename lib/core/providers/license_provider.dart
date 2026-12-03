@@ -138,6 +138,8 @@ final licenseProvider = StateNotifierProvider<LicenseNotifier, AsyncValue<Licens
   ref.listen<BusinessProfile?>(lostShopProvider, (_, next) {
     if (next != null) notifier.clear();
   });
+  ref.listen(authProvider, (_, _) => notifier.refresh());
+  ref.listen(ownerConflictProvider, (_, _) => notifier.refresh());
   return notifier;
 });
 

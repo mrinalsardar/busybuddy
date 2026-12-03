@@ -232,6 +232,32 @@ void main() {
     });
   });
 
+  group('sign-in', () {
+    test('a signed-out account device becomes writable as soon as it signs in', () async {
+      await LicenseStore.load(await DatabaseHelper().database,
+          DateTime.now().toUtc().add(const Duration(hours: 1)),
+          signedIn: true);
+      final auth = FakeAuth();
+      final container = ProviderContainer(overrides: [
+        authRepositoryProvider.overrideWithValue(auth),
+        businessProfileDaoProvider.overrideWithValue(FakeProfileDao()),
+        syncStateProvider.overrideWith((_) => const Stream.empty()),
+      ]);
+      addTearDown(container.dispose);
+      container.listen(licenseProvider, (_, _) {});
+      LicenseStatus? current() => container.read(licenseProvider).value;
+      await until(() => current() != null);
+      // The row's own change notification arrives late; let it pass first.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(current()!.kind, LicenseKind.none);
+      expect(current()!.canWrite, isFalse);
+
+      await auth.verifyOtp('staff@example.com', '123456');
+      await until(() => current()!.signedIn);
+      expect(current()!.canWrite, isTrue);
+    });
+  });
+
   group('removed from the shop', () {
     test('a staff device loses its staff kind and gets none, not a trial', () async {
       final auth = FakeAuth(user: 'user-2');
