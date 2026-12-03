@@ -57,6 +57,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (ref.read(ownerConflictProvider) != null) {
         return on('/conflict') ? null : '/conflict';
       }
+      // Just signed in and the shop is still being read: wait outside the tab
+      // shell. Entering it, leaving for /syncing and coming back would build
+      // the shell's navigator twice at once.
+      if (signedIn && profileAsync.isLoading && (on('/login') || on('/conflict'))) return '/syncing';
       if (on('/conflict')) return '/';
 
       if (!signedIn) {

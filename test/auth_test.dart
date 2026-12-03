@@ -124,8 +124,14 @@ class FakeProfileDao extends BusinessProfileDao {
   BusinessProfile? profile;
   String? role;
 
+  /// Holds back profile reads until it completes.
+  Future<void>? gate;
+
   @override
-  Future<BusinessProfile?> getActiveProfile({String? userId}) async => profile;
+  Future<BusinessProfile?> getActiveProfile({String? userId}) async {
+    await gate;
+    return profile;
+  }
   @override
   Future<String?> getMemberRole(String profileId, String userId) async => role;
 }

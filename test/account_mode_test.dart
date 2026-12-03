@@ -240,6 +240,36 @@ void main() {
       expect(find.text('Sign out'), findsOneWidget);
     });
 
+    testWidgets('sign in: an owner whose first sync brings the shop enters it once', (tester) async {
+      await pumpApp(tester);
+      await tester.tap(find.text('Sign in'));
+      await settle(tester);
+      await tester.enterText(find.byKey(const Key('email')), 'owner@example.com');
+      await tester.tap(find.text('Send code'));
+      await settle(tester);
+      await tester.enterText(find.byKey(const Key('code')), '123456');
+      // As on a device, the profile read takes a while, and the first sync is
+      // quicker than a page transition: no settling in between.
+      final read = Completer<void>();
+      dao.gate = read.future;
+      await tester.tap(find.text('Verify'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(HomeShell), findsNothing);
+      read.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      dao.profile = shop;
+      status.add(SyncState(lastSyncedAt: DateTime(2026, 1, 1)));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(tester.takeException(), isNull);
+      }
+      expect(find.byType(HomeShell), findsOneWidget);
+      expect(find.byType(SyncingScreen), findsNothing);
+    });
+
     for (final codeSent in [false, true]) {
       testWidgets('sign in: system back on the ${codeSent ? 'code' : 'email'} step returns to onboarding',
           (tester) async {
