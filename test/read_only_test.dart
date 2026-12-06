@@ -395,14 +395,16 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('a running trial shows the days left and both choices as coming soon', (tester) async {
+    testWidgets('a running trial shows the days left and both choices', (tester) async {
       await pump(tester, _status(LicenseKind.trial, day: 3));
       expect(find.text('Free trial'), findsOneWidget);
       expect(find.text('12 days left of your 15-day trial.'), findsOneWidget);
       expect(find.byKey(const Key('licenseReadOnly')), findsNothing);
+      // No billing in this build: the lifetime license is not available.
       expect(find.byKey(const Key('licenseOneTime')), findsOneWidget);
+      expect(find.textContaining('Not available in this version'), findsOneWidget);
       expect(find.byKey(const Key('licenseSubscription')), findsOneWidget);
-      expect(find.textContaining('Coming soon'), findsNWidgets(2));
+      expect(find.textContaining('Coming soon'), findsOneWidget);
     });
 
     testWidgets('an ended trial says so and that the app is read-only', (tester) async {
