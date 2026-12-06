@@ -85,4 +85,47 @@ class DatabaseHelper {
     _database = null;
     if (db != null) await (await db).close();
   }
+
+  /// Replaces the database with [snapshot], a checked SQLite file (see
+  /// DriveBackup.restore), and reopens it. Nothing may hold the database
+  /// meanwhile: the app runs it with no providers alive (see AppRestart).
+  ///
+  /// The snapshot is first copied beside the database, then the database is
+  /// closed and its files (with `-wal` and `-shm`) moved aside, and the copy
+  /// moved in. If the copy does not open, the old files are put back and the
+  /// error rethrown, so a failed restore never leaves the device without data.
+  Future<PowerSyncDatabase> replaceWith(File snapshot) async {
+    final path = await _dbPath();
+    final incoming = File('$path.restore');
+    await snapshot.copy(incoming.path);
+    await close();
+    const suffixes = ['', '-wal', '-shm', '-journal'];
+    for (final s in suffixes) {
+      final old = File('$path.old$s');
+      if (await old.exists()) await old.delete();
+      final current = File('$path$s');
+      if (await current.exists()) await current.rename(old.path);
+    }
+    try {
+      await incoming.rename(path);
+      final db = await database;
+      // Any read proves the file opened with the app's schema.
+      await db.get('SELECT COUNT(*) FROM ps_crud');
+      for (final s in suffixes) {
+        final old = File('$path.old$s');
+        if (await old.exists()) await old.delete();
+      }
+      return db;
+    } catch (_) {
+      await close();
+      for (final s in suffixes) {
+        final current = File('$path$s');
+        if (await current.exists()) await current.delete();
+        final old = File('$path.old$s');
+        if (await old.exists()) await old.rename(current.path);
+      }
+      if (await incoming.exists()) await incoming.delete();
+      rethrow;
+    }
+  }
 }

@@ -15,6 +15,8 @@ import '../../features/inventory/screens/product_form_screen.dart';
 import '../../features/sales/screens/pos_screen.dart';
 import '../../features/sales/screens/sale_history_screen.dart';
 import '../../features/export/screens/export_screen.dart';
+import '../../features/backup/screens/backup_screen.dart';
+import '../../features/backup/screens/restore_screen.dart';
 import '../../features/license/screens/license_screen.dart';
 import '../../features/settings/screens/settings_screen.dart';
 import '../../features/settings/screens/staff_screen.dart';
@@ -107,6 +109,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         routes: [
           GoRoute(path: 'join', builder: (_, _) => const JoinShopScreen()),
           GoRoute(path: 'license', builder: (_, _) => const LicenseScreen(backPath: '/onboarding')),
+          // Restore a shop from Google Drive before creating one.
+          GoRoute(path: 'restore', builder: (_, _) => const RestoreScreen(backPath: '/onboarding')),
           // Changes left from a shop the user no longer has access to.
           GoRoute(path: 'rejected', builder: (_, _) => const RejectedScreen(backPath: '/onboarding')),
           GoRoute(
@@ -162,6 +166,13 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(path: 'staff', builder: (_, _) => const StaffScreen()),
               GoRoute(path: 'license', builder: (_, _) => const LicenseScreen()),
               GoRoute(path: 'export', builder: (_, _) => const ExportScreen()),
+              GoRoute(
+                path: 'backup',
+                builder: (_, _) => const BackupScreen(),
+                routes: [
+                  GoRoute(path: 'restore', builder: (_, _) => const RestoreScreen()),
+                ],
+              ),
               GoRoute(
                 path: 'rejected',
                 builder: (_, _) => const RejectedScreen(),

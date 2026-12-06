@@ -243,7 +243,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).onChanged, isNull);
 
-      await tester.ensureVisible(find.byKey(const Key('licenseTile')));
+      // Below the fold, and the list builds its tiles lazily.
+      await tester.scrollUntilVisible(find.byKey(const Key('licenseTile')), 200);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('licenseTile')));
       await tester.pumpAndSettle();
