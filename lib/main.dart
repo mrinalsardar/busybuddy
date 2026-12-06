@@ -4,7 +4,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'core/app_restart.dart';
 import 'core/auth/auth_repository.dart';
+import 'core/backup/backup_providers.dart';
+import 'core/backup/backup_schedule.dart';
 import 'core/billing/billing.dart';
 import 'core/billing/revenuecat_billing.dart';
 import 'core/db/database_helper.dart';
@@ -49,16 +52,21 @@ Future<void> main() async {
   // Read before the first frame, so it already uses the saved theme.
   final preferences = await _loadPreferences();
   final billing = await _initBilling();
-  runApp(ProviderScope(
-    overrides: [
-      preferencesProvider.overrideWithValue(preferences),
-      if (billing != null) billingRepositoryProvider.overrideWithValue(billing),
-      if (backend != null) ...[
-        authRepositoryProvider.overrideWithValue(backend.auth),
-        productImageStoreProvider.overrideWithValue(backend.images),
+  // The daily Google Drive backup of a local shop runs through WorkManager.
+  await WorkmanagerBackupScheduler.initialize();
+  // A restore from Google Drive rebuilds the whole app on the new data.
+  runApp(AppRestart(
+    builder: (_) => ProviderScope(
+      overrides: [
+        preferencesProvider.overrideWithValue(preferences),
+        if (billing != null) billingRepositoryProvider.overrideWithValue(billing),
+        if (backend != null) ...[
+          authRepositoryProvider.overrideWithValue(backend.auth),
+          productImageStoreProvider.overrideWithValue(backend.images),
+        ],
       ],
-    ],
-    child: const BusyBuddyApp(),
+      child: const BusyBuddyApp(),
+    ),
   ));
 }
 
@@ -126,6 +134,7 @@ class _BusyBuddyAppState extends ConsumerState<BusyBuddyApp> {
     // Starts the trial on the first launch. Watching canWrite also keeps the
     // DAOs' read-only backstop in step with the license.
     ref.watch(canWriteProvider);
+    ref.watch(backupScheduleKeeperProvider);
 
     return MaterialApp.router(
       title: 'BusyBuddy',

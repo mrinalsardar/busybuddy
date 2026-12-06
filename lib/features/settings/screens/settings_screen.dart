@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/auth/auth_repository.dart';
+import '../../../core/backup/backup_providers.dart';
+import '../../../core/models/backup_log.dart';
 import '../../../core/models/business_profile.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/providers/license_provider.dart';
@@ -10,6 +12,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_mode_provider.dart';
 import '../../../core/utils/plural.dart';
 import '../../auth/sign_out.dart';
+import '../../backup/backup_format.dart';
 import '../../sync/providers/rejected_providers.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -184,6 +187,8 @@ class SettingsScreen extends ConsumerWidget {
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => context.go('/settings/export'),
             ),
+            // Also in read-only mode: an owner can always back up and restore.
+            if (ref.watch(driveBackupAvailableProvider)) const _DriveBackupTile(),
           ],
           const SizedBox(height: 16),
           _section(context, 'License'),
@@ -212,6 +217,43 @@ class SettingsScreen extends ConsumerWidget {
           color: context.colors.textSecondary,
         ),
       ),
+    );
+  }
+}
+
+/// Settings entry of the Google Drive backup, with its status.
+class _DriveBackupTile extends ConsumerWidget {
+  const _DriveBackupTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final info = ref.watch(backupInfoProvider).value;
+    final success = info?.lastSuccess;
+    final attention = info?.needsAttention ?? false;
+    final failed = info?.linked == true && info?.latest?.status == BackupStatus.failed;
+    final String subtitle;
+    if (info == null) {
+      subtitle = '';
+    } else if (!info.linked) {
+      subtitle = 'Not set up. Back up your shop to your own Google Drive.';
+    } else if (attention) {
+      subtitle = 'Needs attention: open to reconnect Google Drive.';
+    } else if (success == null) {
+      subtitle = failed ? 'The last backup failed.' : 'No backup yet.';
+    } else {
+      final size = success.sizeBytes == null ? '' : ' · ${formatBytes(success.sizeBytes!)}';
+      subtitle = '${failed ? 'The last backup failed. ' : ''}'
+          'Last backup ${formatBackupTime(success.lastBackupAt)}$size';
+    }
+    return ListTile(
+      key: const Key('driveBackupTile'),
+      leading: Icon(attention || failed ? Icons.sync_problem_rounded : Icons.backup_outlined,
+          color: attention || failed ? context.colors.error : null),
+      title: const Text('Google Drive backup'),
+      subtitle: Text(subtitle,
+          style: attention || failed ? TextStyle(color: context.colors.error) : null),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => context.go('/settings/backup'),
     );
   }
 }

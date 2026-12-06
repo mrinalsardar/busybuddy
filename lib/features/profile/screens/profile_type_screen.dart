@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/backup/backup_providers.dart';
 import '../../../core/db/license_state.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/providers/license_provider.dart';
@@ -28,6 +29,9 @@ class ProfileTypeScreen extends ConsumerWidget {
     final lostShop = ref.watch(lostShopProvider);
     final unsaved = signedIn ? ref.watch(unsentCountProvider) : 0;
     final canWrite = ref.watch(canWriteProvider);
+    // A new phone of a local shop: bring the shop back from Google Drive
+    // instead of creating one. Also when read-only, to get the data back.
+    final canRestore = !signedIn && ref.watch(driveBackupAvailableProvider);
     return Scaffold(
       bottomNavigationBar: const ReadOnlyBanner(licensePath: '/onboarding/license'),
       body: SafeArea(
@@ -119,6 +123,15 @@ class ProfileTypeScreen extends ConsumerWidget {
                   }).toList(),
                 ),
               ),
+              if (canRestore)
+                Center(
+                  child: TextButton.icon(
+                    key: const Key('restoreFromDrive'),
+                    onPressed: () => context.go('/onboarding/restore'),
+                    icon: const Icon(Icons.settings_backup_restore_rounded),
+                    label: const Text('Restore from Google Drive'),
+                  ),
+                ),
               // Staff join a shop that exists, with a backend account.
               if (canSignIn)
                 Row(

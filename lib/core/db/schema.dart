@@ -219,13 +219,28 @@ const schema = Schema([
     Column.text('created_at'),
     Column.text('resolved_at'),
   ]),
-  // Local only: the planned Drive backup is not part of the server.
+  // Local only: the runs of the Google Drive backup of a local shop (see
+  // core/backup/drive_backup.dart). One row per run, the newest shown in Settings.
   Table.localOnly('backup_log', [
+    // When the run finished, UTC.
     Column.text('last_backup_at'),
+    // Drive id of the uploaded snapshot, on success.
     Column.text('drive_file_id'),
+    // success | failed | needs_attention | restored
     Column.text('status'),
+    // Email of the Google account the run used.
     Column.text('google_account_id'),
     Column.text('created_at'),
+    // On success: bytes of the shop's backup in Drive (snapshot and pictures).
+    Column.integer('size_bytes'),
+    // Why a run failed, to show in Settings.
+    Column.text('message'),
+  ]),
+  // Local only: the Google account whose Drive holds this shop's backups (one
+  // row, see DriveLink). Its Drive access is asked once, then reused silently.
+  Table.localOnly('drive_link', [
+    Column.text('email'),
+    Column.text('linked_at'),
   ]),
   // Local only: the account that owns the data on this device (one row, see
   // LocalOwner). Cleared with the data.

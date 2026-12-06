@@ -42,6 +42,17 @@ dependencies:
   # Billing: the one-time license through Google Play, via RevenueCat
   purchases_flutter: ^12.1.0
 
+  # Backup of a local shop to the owner's Google Drive (docs/drive-backup-setup.md):
+  # Drive access with the drive.appdata scope, a daily background run, the
+  # snapshot check before a restore, and the app version in the manifest.
+  google_sign_in: ^7.2.0
+  google_sign_in_platform_interface: ^3.1.0
+  googleapis: ^19.0.0
+  extension_google_sign_in_as_googleapis_auth: ^3.0.0
+  workmanager: ^0.10.10
+  sqlite3: ^3.9.2
+  package_info_plus: ^10.2.2
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

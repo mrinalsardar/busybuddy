@@ -148,6 +148,35 @@ class LicenseStore {
       'UPDATE license_state SET kind = ?, purchase_token = NULL, verified_at = ? WHERE id = ? AND kind = ?',
       [LicenseKind.trial.dbName, toDbTime(verifiedAt), _rowId, LicenseKind.oneTime.dbName]);
 
+  /// After a restore replaced the database: the restored row came from the
+  /// device that made the backup, so it is not trusted. The license kind,
+  /// purchase and check time stay this [device]'s (the app re-checks the
+  /// purchase with the store at startup). The trial start is the earlier of
+  /// the two and the latest time seen the later, so restoring never extends a
+  /// trial. Without a [device] row, a restored one-time license becomes the
+  /// trial until the store confirms it.
+  static Future<void> adoptAfterRestore(PowerSyncDatabase db, LicenseState? device) =>
+      db.writeTransaction((tx) async {
+        final restored = await read(tx);
+        final base = device ?? restored;
+        if (base == null) return;
+        DateTime earlier(DateTime a, DateTime? b) => b != null && b.isBefore(a) ? b : a;
+        DateTime later(DateTime a, DateTime? b) => b != null && b.isAfter(a) ? b : a;
+        final kind = device?.kind ?? (base.kind == LicenseKind.oneTime ? LicenseKind.trial : base.kind);
+        await tx.execute('DELETE FROM license_state');
+        await tx.execute(
+            'INSERT INTO license_state (id, first_launch_at, max_seen_at, kind, purchase_token, verified_at) '
+            'VALUES (?, ?, ?, ?, ?, ?)',
+            [
+              _rowId,
+              toDbTime(earlier(base.firstLaunchAt, restored?.firstLaunchAt)),
+              toDbTime(later(base.maxSeenAt, restored?.maxSeenAt)),
+              kind.dbName,
+              device?.purchaseToken,
+              device == null ? null : (device.verifiedAt == null ? null : toDbTime(device.verifiedAt!)),
+            ]);
+      });
+
   /// A backend account signed in on this device: a trial becomes kind none,
   /// the signed-in placeholder (see [load]). Leaves every other kind, and a
   /// missing row, which [load] creates as none while signed in.
