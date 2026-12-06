@@ -39,6 +39,9 @@ dependencies:
   image_picker: ^1.2.4
   share_plus: ^13.3.1
 
+  # Billing: the one-time license through Google Play, via RevenueCat
+  purchases_flutter: ^12.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

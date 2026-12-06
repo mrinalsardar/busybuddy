@@ -1,14 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/billing/billing.dart';
 import '../../../core/db/license_state.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/providers/license_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/plural.dart';
+import '../license_purchase.dart';
 
-/// The device's license: its kind and, in a trial, the days left. Buying is not
-/// available yet, so the two choices are shown as coming soon.
+/// The device's license: its kind and, in a trial, the days left. A local
+/// device (see [mayBuyOneTime]) can buy or restore the lifetime license; the
+/// monthly subscription is shown as coming soon.
 class LicenseScreen extends ConsumerWidget {
   const LicenseScreen({super.key, this.backPath = '/settings'});
 
@@ -68,13 +71,7 @@ class LicenseScreen extends ConsumerWidget {
                 status.kind != LicenseKind.subscription) ...[
               const SizedBox(height: 16),
               _section(context, 'Choose a license'),
-              const ListTile(
-                key: Key('licenseOneTime'),
-                enabled: false,
-                leading: Icon(Icons.workspace_premium_outlined),
-                title: Text('One-time license'),
-                subtitle: Text('Pay once, use on this device. Coming soon: not yet available.'),
-              ),
+              if (mayBuyOneTime(status.kind, status.signedIn)) const _LifetimeChoices(),
               const ListTile(
                 key: Key('licenseSubscription'),
                 enabled: false,
@@ -111,4 +108,81 @@ class LicenseScreen extends ConsumerWidget {
           ),
         ),
       );
+}
+
+/// Buy and restore the lifetime license, with the store's price. Disabled with
+/// a note when purchases are not available in this build.
+class _LifetimeChoices extends ConsumerStatefulWidget {
+  const _LifetimeChoices();
+
+  @override
+  ConsumerState<_LifetimeChoices> createState() => _LifetimeChoicesState();
+}
+
+class _LifetimeChoicesState extends ConsumerState<_LifetimeChoices> {
+  bool _busy = false;
+  bool _pending = false;
+
+  Future<void> _run(Future<PurchaseReport> Function(BillingRepository, LicenseNotifier) action) async {
+    setState(() => _busy = true);
+    final report = await action(ref.read(billingRepositoryProvider), ref.read(licenseProvider.notifier));
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _pending = report.pending;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(report.message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!ref.watch(billingRepositoryProvider).available) {
+      return const ListTile(
+        key: Key('licenseOneTime'),
+        enabled: false,
+        leading: Icon(Icons.workspace_premium_outlined),
+        title: Text('Lifetime license'),
+        subtitle: Text('Pay once, use on this device. Not available in this version of the app.'),
+      );
+    }
+    final price = ref.watch(lifetimePriceProvider);
+    final priceText = price.value;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          key: const Key('licenseOneTime'),
+          enabled: !_busy && !price.isLoading,
+          leading: const Icon(Icons.workspace_premium_outlined),
+          title: const Text('Buy lifetime license'),
+          subtitle: Text(switch (price) {
+            AsyncValue(isLoading: true) => 'Pay once, use on this device. Loading the price...',
+            _ when priceText != null => '$priceText, paid once. Use BusyBuddy on this device for good.',
+            _ => 'Could not load the price from Google Play. Tap to try again.',
+          }),
+          trailing: _busy
+              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+              : priceText == null
+                  ? null
+                  : Text(priceText, style: const TextStyle(fontWeight: FontWeight.w700)),
+          onTap: priceText == null ? () => ref.invalidate(lifetimePriceProvider) : () => _run(buyLifetime),
+        ),
+        ListTile(
+          key: const Key('licenseRestore'),
+          enabled: !_busy,
+          leading: const Icon(Icons.restore_rounded),
+          title: const Text('Restore purchase'),
+          subtitle: const Text('Bought it before, or on another phone? Unlock it again with the same Google account.'),
+          onTap: () => _run(restoreLifetime),
+        ),
+        if (_pending)
+          ListTile(
+            key: const Key('licensePending'),
+            leading: Icon(Icons.hourglass_top_rounded, color: context.colors.textSecondary),
+            title: const Text('Payment pending'),
+            subtitle: const Text('The license unlocks once Google Play confirms your payment.'),
+          ),
+      ],
+    );
+  }
 }

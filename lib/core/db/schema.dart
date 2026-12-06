@@ -243,9 +243,9 @@ const schema = Schema([
     Column.text('max_seen_at'),
     // trial | one_time | subscription | staff | none
     Column.text('kind'),
-    // Billing token of a purchase (set by a later phase).
+    // The store's id of the one-time license purchase, as RevenueCat reports it.
     Column.text('purchase_token'),
-    // When the purchase was last checked with the store, UTC (later phase).
+    // When the one-time license was last confirmed or revoked by the store, UTC.
     Column.text('verified_at'),
   ]),
   // Local only: product image files still to upload to, or delete from,

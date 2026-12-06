@@ -1,5 +1,6 @@
 {
   "SUPABASE_URL": "https://<project-ref>.supabase.co",
   "SUPABASE_ANON_KEY": "<publishable-or-anon-key>",
-  "POWERSYNC_URL": "https://<instance-id>.powersync.journeyapps.com"
+  "POWERSYNC_URL": "https://<instance-id>.powersync.journeyapps.com",
+  "REVENUECAT_API_KEY": ""
 }

@@ -12,7 +12,7 @@ The app modules live under `lib/features/`:
 - **Point of sale** (`sales`): build a cart, edit the price of a line and charge the sale. Open cart lines pick up product name changes. A changed product price does not change a line's price: the line shows "Price is now X", which you can tap to use the new price. A line whose product is archived or deleted, or whose variant is deleted, shows "No longer available". Its quantity cannot be raised and the sale cannot be charged until the line is removed or the product is restored. Selling beyond stock is rejected unless the shop allows it.
 - **Sales history** (`sales`): list of recorded sales; tap a sale to see its line items, payment and totals.
 - **Settings** (`settings`): choose a Light, Dark or System theme (System, the default, follows the device setting; the choice is saved on the device, is not synced, and staff can change it too), allow selling beyond stock, currency and decimal places (shown read-only), staff invite codes, and a Manage staff screen that lists who has access and the unused invite codes and removes staff or cancels codes (owner only, needs a connection), and sign-out. Sign-out warns first if changes or product pictures have not uploaded yet, or if the server refused changes.
-- **License** (`license`): a new install gets a 15-day free trial, which ends if the device signs in to an account. The License screen (Settings > License) shows the days left; buying a one-time license or a monthly subscription is not available yet. When the trial ends with no license, the app becomes read-only: sales, stock and products can still be viewed, but no sale or change can be recorded, and a banner above the tabs links to the License screen. The owner can still export the shop's data. A device signed in to a backend account with no license of its own stays writable for now.
+- **License** (`license`): a new install gets a 15-day free trial, which ends if the device signs in to an account. The License screen (Settings > License) shows the days left. A local device (in its trial, after it, or with no license and no account) can buy the one-time lifetime license through Google Play, at the price the store shows, or restore it on a new phone with the same Google account; there is no BusyBuddy account for it. A pending payment unlocks nothing until Google Play confirms it. Buying needs a RevenueCat key in the build (see [Licensing setup](docs/licensing-setup.md)); without one the choice shows as not available. The monthly subscription is not available yet. When the trial ends with no license, the app becomes read-only: sales, stock and products can still be viewed, but no sale or change can be recorded, and a banner above the tabs links to the License screen. The owner can still export the shop's data. A device signed in to a backend account with no license of its own stays writable for now.
 - **Export** (`export`): the shop owner can save the shop's sales, sale items, stock, expenses, customers and suppliers as CSV files (Settings > Export data, also linked from the License screen) and send or save them through the system share sheet. Amounts are in the shop's currency. Export works in read-only mode.
 - **Not saved online** (`sync`): changes the server refused for good, and later changes that wait for them (such as sales of a refused product), are kept on the device and listed here. A banner above the tabs shows while there are any. Each can be sent again or deleted with what waits for it. A refused new product can usually also be corrected and sent.
 - **Removed from a shop**: a staff member the owner removed loses the shop at their device's next sync. That sync first sends the device's waiting changes; the server refuses them, and they stay under Not saved online. The device then deletes its copy of the shop's data and returns to the start screen, which says the user no longer has access to the shop. It also lists the changes that were not saved, with a link to review them. If the owner invites the user again, those changes can be sent again.
@@ -47,17 +47,20 @@ Code generation with `build_runner` is not needed. `riverpod_generator`, `json_s
 
 ### Backend configuration
 
-The app reads three values at build time:
+The app reads these values at build time:
 
 | Name | Meaning |
 |---|---|
 | `SUPABASE_URL` | URL of the Supabase project |
 | `SUPABASE_ANON_KEY` | Supabase anon (publishable) key |
 | `POWERSYNC_URL` | URL of the PowerSync instance |
+| `REVENUECAT_API_KEY` | RevenueCat public Android SDK key, for buying the one-time license (optional) |
 
 Put them in a file per environment, `env/<env>.json` (`dev`, `qa`, `prd`), in the format of [`env/example.json`](env/example.json), and pass it with `--dart-define-from-file`. Git ignores these files. Only these public values belong in them.
 
-If any of the three is missing, the app starts without a backend. There is then no sign-in and no sync, and the app only shows and stores data on the device. Sign-in and sync need a Supabase project and a PowerSync instance. To run both on your computer, follow [Run the backend locally](#run-the-backend-locally). For the hosted `qa` and `prd` backends, see the [hosted setup guide](docs/hosted-setup.md). Do not commit real values.
+If any of the first three is missing, the app starts without a backend. There is then no sign-in and no sync, and the app only shows and stores data on the device. Sign-in and sync need a Supabase project and a PowerSync instance. To run both on your computer, follow [Run the backend locally](#run-the-backend-locally). For the hosted `qa` and `prd` backends, see the [hosted setup guide](docs/hosted-setup.md). Do not commit real values.
+
+`REVENUECAT_API_KEY` turns on buying the one-time license through Google Play, on Android only. Leave it empty or out and the License screen shows purchases as not available; everything else works. The [licensing setup guide](docs/licensing-setup.md) explains where the key comes from.
 
 ### Flavors
 
@@ -273,7 +276,7 @@ lib/
 test/              unit and database tests
 supabase/          migrations, pgTAP tests, email templates, config and server docs
 env/               example.json; your env/<env>.json build values (ignored by Git)
-docs/              hosted setup guide
+docs/              hosted setup and licensing (Google Play, RevenueCat) setup guides
 powersync/         PowerSync sync rules and the local service config
 android/ ios/      Flutter platform projects
 ```

@@ -132,6 +132,22 @@ class LicenseStore {
   static Future<void> setKind(PowerSyncDatabase db, LicenseKind kind) =>
       db.execute('UPDATE license_state SET kind = ? WHERE id = ?', [kind.dbName, _rowId]);
 
+  /// The one-time license was bought or restored on this device: kind
+  /// one_time, with the store's [purchaseToken] (kept when null) and the
+  /// check time [verifiedAt]. Does nothing without a row.
+  static Future<void> setOneTime(PowerSyncDatabase db, {String? purchaseToken, required DateTime verifiedAt}) =>
+      db.execute(
+          'UPDATE license_state SET kind = ?, purchase_token = COALESCE(?, purchase_token), verified_at = ? '
+          'WHERE id = ?',
+          [LicenseKind.oneTime.dbName, purchaseToken, toDbTime(verifiedAt), _rowId]);
+
+  /// The store reports the one-time license inactive (e.g. refunded): back to
+  /// the trial, judged by the first launch as before, so an ended trial is
+  /// read-only again. Only changes a one_time row.
+  static Future<void> revokeOneTime(PowerSyncDatabase db, {required DateTime verifiedAt}) => db.execute(
+      'UPDATE license_state SET kind = ?, purchase_token = NULL, verified_at = ? WHERE id = ? AND kind = ?',
+      [LicenseKind.trial.dbName, toDbTime(verifiedAt), _rowId, LicenseKind.oneTime.dbName]);
+
   /// A backend account signed in on this device: a trial becomes kind none,
   /// the signed-in placeholder (see [load]). Leaves every other kind, and a
   /// missing row, which [load] creates as none while signed in.
