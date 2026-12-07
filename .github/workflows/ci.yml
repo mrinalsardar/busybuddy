@@ -63,3 +63,20 @@ jobs:
       - name: Run database tests
         if: steps.detect.outputs.present == 'true'
         run: supabase test db
+
+  # The Edge Functions' unit tests (supabase/functions/*/*_test.ts). They make
+  # no network calls beyond fetching the pinned test library.
+  functions:
+    name: edge functions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # Pinned, like the Supabase CLI. Bump deliberately.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: 2.5.6
+
+      - run: deno check supabase/functions/powersync-token/index.ts
+      - run: deno test --no-lock supabase/functions

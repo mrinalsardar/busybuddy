@@ -6,6 +6,11 @@ import 'db_time.dart';
 /// Length of the free trial, counted from the first launch.
 const trialLength = Duration(days: 15);
 
+/// How long the owner's device keeps recording after the server first refuses
+/// the shop for its subscription; then it is read-only. Staff devices are
+/// read-only at once.
+const subscriptionGracePeriod = Duration(days: 7);
+
 /// How far the wall clock may be behind the latest time seen before it is
 /// treated as moved back (a small step back is normal clock correction).
 const clockRollbackTolerance = Duration(days: 1);
@@ -48,6 +53,7 @@ class LicenseState {
     required this.kind,
     this.purchaseToken,
     this.verifiedAt,
+    this.lapsedAt,
   });
 
   final DateTime firstLaunchAt;
@@ -55,6 +61,10 @@ class LicenseState {
   final LicenseKind kind;
   final String? purchaseToken;
   final DateTime? verifiedAt;
+
+  /// When the server first refused the shop for its subscription; null while
+  /// it is in force (see [LicenseStore.markLapsed]).
+  final DateTime? lapsedAt;
 
   DateTime get trialEndsAt => firstLaunchAt.add(trialLength);
 
@@ -79,6 +89,7 @@ class LicenseStore {
       kind: LicenseKind.fromDb(row['kind']),
       purchaseToken: row['purchase_token'] as String?,
       verifiedAt: fromDbTime(row['verified_at'])?.toUtc(),
+      lapsedAt: fromDbTime(row['lapsed_at'])?.toUtc(),
     );
   }
 
@@ -112,6 +123,7 @@ class LicenseStore {
             kind: LicenseKind.none,
             purchaseToken: stored.purchaseToken,
             verifiedAt: stored.verifiedAt,
+            lapsedAt: stored.lapsedAt,
           );
         }
         if (!now.isAfter(stored.maxSeenAt)) return stored;
@@ -122,6 +134,7 @@ class LicenseStore {
           kind: stored.kind,
           purchaseToken: stored.purchaseToken,
           verifiedAt: stored.verifiedAt,
+          lapsedAt: stored.lapsedAt,
         );
       });
 
@@ -176,6 +189,16 @@ class LicenseStore {
               device == null ? null : (device.verifiedAt == null ? null : toDbTime(device.verifiedAt!)),
             ]);
       });
+
+  /// The server refused the shop for its subscription (see SyncSession): keeps
+  /// the first time this happened, so the owner's grace period does not move.
+  /// Does nothing without a row.
+  static Future<void> markLapsed(PowerSyncDatabase db, DateTime time) => db.execute(
+      'UPDATE license_state SET lapsed_at = ? WHERE id = ? AND lapsed_at IS NULL', [toDbTime(time.toUtc()), _rowId]);
+
+  /// The server issued a sync token with every shop of the user entitled.
+  static Future<void> clearLapse(PowerSyncDatabase db) =>
+      db.execute('UPDATE license_state SET lapsed_at = NULL WHERE id = ? AND lapsed_at IS NOT NULL', [_rowId]);
 
   /// A backend account signed in on this device: a trial becomes kind none,
   /// the signed-in placeholder (see [load]). Leaves every other kind, and a

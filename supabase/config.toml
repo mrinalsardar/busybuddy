@@ -43,3 +43,9 @@ content_path = "./supabase/templates/magic_link.html"
 [auth.email.template.confirmation]
 subject = "Your BusyBuddy sign-in code"
 content_path = "./supabase/templates/confirmation.html"
+
+# The powersync-token Edge Function (docs/entitlement-setup.md). It checks the
+# caller's Supabase token itself, and PowerSync reads its public key list
+# without a token, so the gateway's token check is off.
+[functions.powersync-token]
+verify_jwt = false

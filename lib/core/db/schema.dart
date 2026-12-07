@@ -262,6 +262,9 @@ const schema = Schema([
     Column.text('purchase_token'),
     // When the one-time license was last confirmed or revoked by the store, UTC.
     Column.text('verified_at'),
+    // When the server first refused the shop for its subscription (the sync
+    // token or an upload, see SyncSession), UTC. Null while it is in force.
+    Column.text('lapsed_at'),
   ]),
   // Local only: product image files still to upload to, or delete from,
   // Supabase Storage (see ProductImageStore). PowerSync syncs rows, not files.

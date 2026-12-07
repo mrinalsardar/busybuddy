@@ -48,6 +48,13 @@ class Sent {
 class FakeSupabase {
   final sent = <Sent>[];
   ({String code, int status})? Function(Sent request) reply = (_) => null;
+
+  /// The powersync-token Edge Function's answer: by default a token, with
+  /// every shop of the user entitled.
+  ({int status, Object body}) Function(Sent request) tokenFunction = (_) => (
+        status: 200,
+        body: {'token': 'powersync-token', 'expires_at': 2000000000, 'not_entitled': <String>[]},
+      );
   List<Map<String, Object?>> Function(Sent request) rows = (s) => switch (s.path) {
         'shop_member' => [
             {'profile_id': profile.id},
@@ -66,6 +73,11 @@ class FakeSupabase {
     httpClient: MockClient((request) async {
       final s = Sent(request);
       sent.add(s);
+      if (s.path.startsWith('/functions/v1/')) {
+        final answer = tokenFunction(s);
+        return http.Response(jsonEncode(answer.body), answer.status,
+            request: request, headers: {'content-type': 'application/json'});
+      }
       final error = reply(s);
       if (error != null) {
         return http.Response(jsonEncode({'code': error.code, 'message': 'rejected ${error.code}'}), error.status,
@@ -139,13 +151,80 @@ void main() {
     await ProductDao().saveWithVariants(shoe, isNew: true, variants: [variant]);
   });
 
-  test('credentials come from the Supabase session', () async {
-    final credentials = (await connector.fetchCredentials())!;
-    expect(credentials.endpoint, 'http://powersync.test');
-    expect(credentials.userId, '00000000-0000-0000-0000-000000000001');
+  group('sync token', () {
+    final checks = <SubscriptionCheck>[];
+    setUp(() {
+      checks.clear();
+      connector.onSubscriptionCheck = checks.add;
+    });
 
-    final signedOut = SupabaseConnector(FakeSupabase().client, powerSyncUrl: 'http://powersync.test');
-    expect(await signedOut.fetchCredentials(), isNull);
+    test('credentials come from the powersync-token function, for the Supabase session', () async {
+      final credentials = (await connector.fetchCredentials())!;
+      expect(credentials.endpoint, 'http://powersync.test');
+      expect(credentials.userId, '00000000-0000-0000-0000-000000000001');
+      expect(credentials.token, 'powersync-token');
+      expect(credentials.expiresAt, DateTime.fromMillisecondsSinceEpoch(2000000000 * 1000));
+      final call = server.to('/functions/v1/powersync-token').single;
+      expect(call.method, 'POST');
+      expect(call.authorization, 'Bearer ${server.client.auth.currentSession!.accessToken}');
+      expect(checks, [SubscriptionCheck.entitled], reason: 'every shop entitled: a lapse is cleared');
+
+      final signedOut = SupabaseConnector(FakeSupabase().client, powerSyncUrl: 'http://powersync.test');
+      expect(await signedOut.fetchCredentials(), isNull);
+    });
+
+    test('a token with a lapsed shop of the user reports nothing', () async {
+      server.tokenFunction = (_) => (
+            status: 200,
+            body: {'token': 't', 'expires_at': 2000000000, 'not_entitled': ['other-shop']},
+          );
+      expect((await connector.fetchCredentials())!.token, 't');
+      expect(checks, isEmpty);
+    });
+
+    test('refused for the subscription: a typed error, reported as lapsed', () async {
+      server.tokenFunction = (_) => (status: 402, body: {'reason': 'not_entitled', 'not_entitled': ['profile-1']});
+      await expectLater(connector.fetchCredentials(), throwsA(isA<NotEntitledException>()));
+      expect(checks, [SubscriptionCheck.lapsed]);
+    });
+
+    test('a backend without the function or its key yet syncs with the Supabase token', () async {
+      for (final answer in [
+        (status: 404, body: {'code': 'NOT_FOUND', 'message': 'Requested function was not found'}),
+        (status: 500, body: {'reason': 'not_configured'}),
+      ]) {
+        server.tokenFunction = (_) => answer;
+        final credentials = (await connector.fetchCredentials())!;
+        expect(credentials.token, server.client.auth.currentSession!.accessToken, reason: '${answer.status}');
+        expect(credentials.userId, '00000000-0000-0000-0000-000000000001');
+      }
+      expect(checks, isEmpty);
+    });
+
+    test('any other failure is rethrown for PowerSync to retry, and says nothing of the subscription', () async {
+      for (final status in [401, 500, 503]) {
+        server.tokenFunction = (_) => (status: status, body: {'reason': 'unavailable'});
+        await expectLater(connector.fetchCredentials(), throwsA(isA<FunctionException>()), reason: '$status');
+      }
+      expect(checks, isEmpty);
+    });
+  });
+
+  test('a change refused for the subscription stays queued and is not filed as refused', () async {
+    final checks = <SubscriptionCheck>[];
+    connector.onSubscriptionCheck = checks.add;
+    server.reply = (s) => s.path == 'rpc/create_shop' ? (code: 'PT402', status: 402) : null;
+
+    await expectLater(upload(), throwsA(isA<NotEntitledException>()));
+    expect(checks, [SubscriptionCheck.lapsed]);
+    expect(await (await DatabaseHelper().database).getAll('SELECT * FROM upload_error'), isEmpty);
+    expect(await queueEmpty(), isFalse, reason: 'the shop waits in the queue');
+    expect(SupabaseConnector.isPermanentError(const PostgrestException(message: 'm', code: 'PT402')), isFalse);
+
+    // Renewed: the same change uploads.
+    server.reply = (_) => null;
+    await upload();
+    expect(await queueEmpty(), isTrue);
   });
 
   test('a new shop uploads through create_shop, without local-only columns', () async {

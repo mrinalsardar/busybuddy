@@ -263,6 +263,7 @@ class SupabaseAuthRepository implements AuthRepository {
       throw AuthFailure(switch (e.code) {
         '22023' => invalid,
         '42501' => 'You are not allowed to do that. Sign in again.',
+        'PT402' => "The shop's subscription is not active. The shop owner can renew it.",
         _ => e.message,
       });
     } catch (_) {

@@ -12,9 +12,32 @@ import 'db_time.dart';
 import 'local_owner.dart';
 import 'rejected_changes.dart';
 
+/// What the server said about the subscription of the user's shops, reported
+/// to [SupabaseConnector.onSubscriptionCheck].
+enum SubscriptionCheck {
+  /// A sync token was issued with every shop of the user entitled.
+  entitled,
+
+  /// The sync token or an upload was refused because the shop's subscription
+  /// is not in force (`not_entitled`).
+  lapsed,
+}
+
+/// The server refused the sync token or a change because the shop's
+/// subscription is not in force. Not a permanent refusal: the change stays
+/// queued and uploads once the subscription is renewed.
+class NotEntitledException implements Exception {
+  const NotEntitledException();
+
+  @override
+  String toString() => "NotEntitledException: the shop's subscription is not active";
+}
+
 /// Connects the PowerSync database to Supabase: credentials come from the
-/// Supabase session, and [uploadData] drains the local upload queue following
-/// the client write contract in supabase/README.md:
+/// `powersync-token` Edge Function, which issues a PowerSync token only while
+/// a shop of the user is entitled (see [fetchCredentials]), and [uploadData]
+/// drains the local upload queue following the client write contract in
+/// supabase/README.md:
 ///
 /// - a new sale and its items upload as one `record_sale` call, which also
 ///   writes the sale's stock movements on the server;
@@ -30,7 +53,9 @@ import 'rejected_changes.dart';
 ///   failure leaves the file queued, and a timer retries it while one is left.
 ///
 /// Network and server errors are rethrown, so PowerSync retries the change
-/// later. A change the server rejects for good (a SQLSTATE the README names,
+/// later. A change refused because the shop's subscription is not in force
+/// (SQLSTATE `PT402`, see [isNotEntitledError]) is rethrown as a
+/// [NotEntitledException] and stays queued. A change the server rejects for good (a SQLSTATE the README names,
 /// see [isPermanentError]) would block every later change, sales included, so
 /// it is recorded in the local `upload_error` table and skipped. A later change
 /// that needs a new row the server refused is recorded there too, without being
@@ -65,6 +90,23 @@ class SupabaseConnector extends PowerSyncBackendConnector {
   /// PowerSync service endpoint.
   final String powerSyncUrl;
 
+  /// The Edge Function that issues PowerSync tokens (supabase/functions).
+  static const tokenFunction = 'powersync-token';
+
+  /// Told what the server says about the shop's subscription: on every sync
+  /// token, and on an upload refused for it. Set by [SyncSession]. Called
+  /// without waiting, so it may stop syncing.
+  void Function(SubscriptionCheck check)? onSubscriptionCheck;
+
+  /// A PowerSync token from [tokenFunction], for the Supabase session.
+  ///
+  /// When the server refuses it because no shop of the user is entitled, this
+  /// reports [SubscriptionCheck.lapsed] and throws [NotEntitledException]. A
+  /// backend without the function (404) or without its key yet
+  /// (`not_configured`, e.g. a local stack) gets the Supabase token itself, as
+  /// before the function existed: PowerSync accepts it only until its Supabase
+  /// key is removed (docs/entitlement-setup.md), so this is no way around the
+  /// gate.
   @override
   Future<PowerSyncCredentials?> fetchCredentials() async {
     var session = client.auth.currentSession;
@@ -73,13 +115,45 @@ class SupabaseConnector extends PowerSyncBackendConnector {
       session = (await client.auth.refreshSession()).session;
       if (session == null) return null;
     }
-    final expiresAt = session.expiresAt;
+    final FunctionResponse response;
+    try {
+      response = await client.functions.invoke(tokenFunction,
+          headers: {'Authorization': 'Bearer ${session.accessToken}'});
+    } on FunctionException catch (e) {
+      if (isNotEntitledResponse(e)) {
+        onSubscriptionCheck?.call(SubscriptionCheck.lapsed);
+        throw const NotEntitledException();
+      }
+      final details = e.details;
+      final notConfigured = details is Map && details['reason'] == 'not_configured';
+      if (e.status != 404 && !notConfigured) rethrow;
+      debugPrint('No $tokenFunction function set up on the backend; syncing with the Supabase token');
+      final expiresAt = session.expiresAt;
+      return PowerSyncCredentials(
+        endpoint: powerSyncUrl,
+        token: session.accessToken,
+        userId: session.user.id,
+        expiresAt: expiresAt == null ? null : DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000),
+      );
+    }
+    final data = response.data;
+    final token = data is Map ? data['token'] : null;
+    if (token is! String || token.isEmpty) throw StateError('$tokenFunction returned no token');
+    final notEntitled = data['not_entitled'];
+    if (notEntitled is List && notEntitled.isEmpty) onSubscriptionCheck?.call(SubscriptionCheck.entitled);
+    final expiresAt = data['expires_at'];
     return PowerSyncCredentials(
       endpoint: powerSyncUrl,
-      token: session.accessToken,
+      token: token,
       userId: session.user.id,
-      expiresAt: expiresAt == null ? null : DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000),
+      expiresAt: expiresAt is int ? DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000) : null,
     );
+  }
+
+  /// Whether [tokenFunction] refused the token for the subscription.
+  static bool isNotEntitledResponse(FunctionException e) {
+    final details = e.details;
+    return details is Map && details['reason'] == 'not_entitled';
   }
 
   @override
@@ -183,6 +257,10 @@ class SupabaseConnector extends PowerSyncBackendConnector {
       try {
         await _uploadOp(database, op, items, 'Bearer $token', ownerId);
       } on PostgrestException catch (e) {
+        if (isNotEntitledError(e)) {
+          onSubscriptionCheck?.call(SubscriptionCheck.lapsed);
+          throw const NotEntitledException();
+        }
         if (!isPermanentError(e)) rethrow;
         await _requireOwnerToken(ownerId);
         await database.writeTransaction((tx) => _record(tx, unit, code: e.code, message: e.message));
@@ -376,11 +454,17 @@ class SupabaseConnector extends PowerSyncBackendConnector {
   /// supabase/README.md, "Server functions"): 42501 (not a member/owner),
   /// class 22 (bad argument, e.g. 22023) and class 23 (constraint, e.g.
   /// 23514 currency fixed or CHECK, 23505 unique, 23503 foreign key).
-  /// Anything else, such as a timeout or an expired token, is retried.
+  /// Anything else, such as a timeout, an expired token or a subscription
+  /// that is not in force ([isNotEntitledError]), is retried.
   static bool isPermanentError(PostgrestException e) {
     final code = e.code ?? '';
     return code == '42501' || code.startsWith('22') || code.startsWith('23');
   }
+
+  /// Whether the server refused a change because the shop's subscription is
+  /// not in force: SQLSTATE `PT402`, hint `not_entitled` (see
+  /// supabase/README.md, "Subscription entitlement").
+  static bool isNotEntitledError(PostgrestException e) => e.code == 'PT402' || e.hint == 'not_entitled';
 }
 
 /// A local change the server contract has no way to upload.

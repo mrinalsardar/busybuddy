@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import '../../../core/billing/billing.dart';
 import '../../../core/db/license_state.dart';
 import '../../../core/providers/core_providers.dart';
@@ -49,6 +50,13 @@ class LicenseScreen extends ConsumerWidget {
               title: Text(kindLabel(status.kind)),
               subtitle: Text(_summary(status)),
             ),
+            if (status.subscriptionLapsed)
+              ListTile(
+                key: const Key('licenseLapsed'),
+                leading: Icon(Icons.event_busy_rounded, color: context.colors.error),
+                title: const Text('No active subscription'),
+                subtitle: Text(_lapseSummary(status)),
+              ),
             if (!status.canWrite)
               ListTile(
                 key: const Key('licenseReadOnly'),
@@ -95,6 +103,20 @@ class LicenseScreen extends ConsumerWidget {
         LicenseKind.staff => 'This device uses your shop\'s license.',
         LicenseKind.none => 'This device has no license.',
       };
+
+  /// What a lapsed subscription means for this device (see
+  /// [LicenseStatus.lapseReadOnly]).
+  static String _lapseSummary(LicenseStatus status) {
+    const kept = 'Your data stays on this device, and changes not yet sent wait until it is renewed.';
+    if (status.kind == LicenseKind.staff) {
+      return "The shop's subscription has ended, so this device no longer syncs. Ask the shop owner to "
+          'renew it. $kept';
+    }
+    if (status.lapseReadOnly) return "The shop's subscription has ended, so this device no longer syncs. $kept";
+    final until = DateFormat('d MMM yyyy').format(status.lapseGraceEndsAt!.toLocal());
+    return "The shop's subscription has ended, so this device no longer syncs. You can keep recording "
+        'sales until $until; then this device becomes read-only. $kept';
+  }
 
   Widget _section(BuildContext context, String title) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),

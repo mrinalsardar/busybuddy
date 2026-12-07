@@ -35,11 +35,25 @@ class OwnerConflict {
 /// is signed out again, so its shop is not uploaded or claimed by an account
 /// (see [mayUseAccount]).
 ///
+/// The server refuses sync and changes for a shop whose subscription is not in
+/// force (see [SupabaseConnector.onSubscriptionCheck]). Then this records the
+/// lapse in the license row ([LicenseStore.markLapsed], which makes the device
+/// read-only, after a grace period on the owner's device) and stops syncing,
+/// so PowerSync does not keep asking. Local data and queued changes stay. The
+/// next auth event (the hourly token refresh, or a restart) tries again, and
+/// a token issued with every shop entitled clears the lapse.
+///
 /// The app never waits for this: it works on the local database, and local
 /// changes queue for upload until the device is signed in and online.
 class SyncSession {
-  SyncSession(this._client, SupabaseConnector connector, {Future<void> Function()? connectDatabase})
-      : _connectDatabase = connectDatabase ?? (() => DatabaseHelper().connect(connector)) {
+  SyncSession(this._client, SupabaseConnector connector,
+      {Future<void> Function()? connectDatabase,
+      Future<void> Function()? disconnectDatabase,
+      DateTime Function()? clock})
+      : _connectDatabase = connectDatabase ?? (() => DatabaseHelper().connect(connector)),
+        _disconnectDatabase = disconnectDatabase ?? DatabaseHelper().disconnect,
+        _clock = clock ?? DateTime.now {
+    connector.onSubscriptionCheck = _onSubscriptionCheck;
     // Emits initialSession first, so a stored session connects at startup.
     _client.auth.onAuthStateChange.listen((state) {
       _enqueue(() => _apply(state.session)).catchError((Object _) {
@@ -50,6 +64,8 @@ class SyncSession {
 
   final SupabaseClient _client;
   final Future<void> Function() _connectDatabase;
+  final Future<void> Function() _disconnectDatabase;
+  final DateTime Function() _clock;
   var _connected = false;
   // Steps run one after another, so a sign-in right after a sign-out connects
   // only once syncing has stopped and the data is cleared.
@@ -182,6 +198,23 @@ class SyncSession {
     if (kind == LicenseKind.oneTime) return false;
     if (kind != LicenseKind.trial) return true;
     return await LocalOwner.read(db) != null || await db.getOptional('SELECT 1 FROM business_profile LIMIT 1') == null;
+  }
+
+  /// See the class docs. Runs after the steps queued so far; the connector
+  /// does not wait for it, since stopping the sync waits for the connector.
+  void _onSubscriptionCheck(SubscriptionCheck check) {
+    _enqueue(() async {
+      final db = await DatabaseHelper().database;
+      switch (check) {
+        case SubscriptionCheck.lapsed:
+          await LicenseStore.markLapsed(db, _clock());
+          if (!_connected) return;
+          _connected = false;
+          await _disconnectDatabase();
+        case SubscriptionCheck.entitled:
+          await LicenseStore.clearLapse(db);
+      }
+    }).catchError((Object e) => debugPrint('Subscription check not applied: $e'));
   }
 
   void _setConflict(OwnerConflict? conflict) {
