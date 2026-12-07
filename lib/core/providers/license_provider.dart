@@ -16,7 +16,7 @@ import 'core_providers.dart';
 /// decides read-only mode (see [canWriteProvider]).
 class LicenseStatus {
   const LicenseStatus(
-      {required this.kind, required this.trialEndsAt, required this.now, this.signedIn = false});
+      {required this.kind, required this.trialEndsAt, required this.now, this.signedIn = false, this.lapsedAt});
 
   final LicenseKind kind;
 
@@ -28,6 +28,25 @@ class LicenseStatus {
 
   /// The time the trial is judged by (see [LicenseState.effectiveNow]).
   final DateTime now;
+
+  /// When the server first refused this device's shop for its subscription
+  /// (see [LicenseState.lapsedAt]); null while it is in force.
+  final DateTime? lapsedAt;
+
+  /// The shop's subscription is not in force: the server refuses its sync and
+  /// changes, which wait on the device. Local data is kept.
+  bool get subscriptionLapsed => lapsedAt != null;
+
+  /// Until when a lapsed device may still record: the owner's device for
+  /// [subscriptionGracePeriod], a staff device not at all. Null when not lapsed.
+  DateTime? get lapseGraceEndsAt =>
+      kind == LicenseKind.staff ? lapsedAt : lapsedAt?.add(subscriptionGracePeriod);
+
+  /// Lapsed and past [lapseGraceEndsAt]: read-only.
+  bool get lapseReadOnly {
+    final end = lapseGraceEndsAt;
+    return end != null && !now.isBefore(end);
+  }
 
   bool get isTrial => kind == LicenseKind.trial;
 
@@ -52,18 +71,16 @@ class LicenseStatus {
   bool get hasAccess => isLicensed || (isTrial && !trialExpired);
 
   /// Signed in to a backend account with no license row of its own (an install
-  /// from before licensing, or a new account). Placeholder until the server
-  /// gates entitlement for signed-in shops (later phases 8-9): such a device is
+  /// from before licensing, or a new account). The server decides its shop's
+  /// entitlement (see [subscriptionLapsed]); until it refuses, such a device is
   /// not read-only, since a backend build always needs sign-in and has no trial.
   bool get signedInPendingEntitlement => kind == LicenseKind.none && signedIn;
 
   /// May record sales and change shop data. Otherwise the app is read-only:
-  /// everything can be viewed, nothing written. Read-only: an ended trial, and
-  /// kind none on a device with no account.
-  ///
-  /// Hook for the later subscription-lapse rule: a lapsed subscription gets a
-  /// grace period and then goes read-only. Add it here (it is not implemented).
-  bool get canWrite => hasAccess || signedInPendingEntitlement;
+  /// everything can be viewed, nothing written. Read-only: an ended trial,
+  /// kind none on a device with no account, and a lapsed subscription past
+  /// its grace period (at once on a staff device, see [lapseReadOnly]).
+  bool get canWrite => (hasAccess || signedInPendingEntitlement) && !lapseReadOnly;
 }
 
 /// Account mode: the device's shop lives in a backend account and syncs, and
@@ -182,7 +199,7 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
   StreamSubscription<Object?>? _changes;
   LicenseDebugOverride _override = const LicenseDebugOverride();
   Future<void> _tail = Future.value();
-  Timer? _trialEnd;
+  Timer? _deadline;
 
   /// Reads the clock again and re-judges the trial. Called when the app
   /// returns to the foreground, since the trial ends while it runs.
@@ -217,7 +234,7 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
   @override
   void dispose() {
     _changes?.cancel();
-    _trialEnd?.cancel();
+    _deadline?.cancel();
     super.dispose();
   }
 
@@ -234,6 +251,7 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
             kind: LicenseKind.staff,
             purchaseToken: stored.purchaseToken,
             verifiedAt: stored.verifiedAt,
+            lapsedAt: stored.lapsedAt,
           );
         }
         _stored = stored;
@@ -286,12 +304,18 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
       trialEndsAt: stored.trialEndsAt,
       now: stored.effectiveNow(_clock().toUtc()).add(over.shift),
       signedIn: signedIn(),
+      lapsedAt: stored.lapsedAt,
     );
     state = AsyncValue.data(status);
-    _trialEnd?.cancel();
-    _trialEnd = status.isTrial && !status.trialExpired
-        ? Timer(status.trialEndsAt.difference(status.now), _publish)
-        : null;
+    // Judges again when the trial or a lapse's grace period ends.
+    final graceEnd = status.lapseGraceEndsAt;
+    final next = status.isTrial && !status.trialExpired
+        ? status.trialEndsAt
+        : graceEnd != null && !status.lapseReadOnly
+            ? graceEnd
+            : null;
+    _deadline?.cancel();
+    _deadline = next == null ? null : Timer(next.difference(status.now), _publish);
   }
 
   // One step at a time, so a staff mark cannot interleave with a load.

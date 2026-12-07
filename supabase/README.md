@@ -7,6 +7,9 @@ staff can share one shop.
 - `migrations/`: schema, row-level security, server functions, the
   `powersync` publication, and the product image bucket.
 - `tests/`: pgTAP tests.
+- `functions/powersync-token/`: the Edge Function that issues PowerSync
+  tokens to users whose shop subscription is in force (see "Subscription
+  entitlement"), with its Deno tests.
 - `../powersync/sync-rules.yaml`: PowerSync sync rules, with buckets per shop.
 
 ## Running locally
@@ -35,7 +38,8 @@ has created its schema). The bucket and its policies are created only where the
 `tests/product_images_test.sql` skips its checks there.
 
 Each test file runs in a transaction that it rolls back. The tests insert their
-own `auth.users` rows. They act as a user with
+own `auth.users` rows, and unused subscriptions for them (`shop_entitlement`),
+since `create_shop` needs one. They act as a user with
 `set local role authenticated` plus `set local request.jwt.claims = '{"sub":"<uuid>"}'`.
 
 For the hosted `qa` and `prd` backends, follow the
@@ -69,9 +73,13 @@ instead of the three steps below.
    ```
 2. If the service keeps its bucket storage in Postgres (no MongoDB), create a
    database for it: `create database powersync_storage;`
-3. Point the PowerSync instance at the database. Use Supabase Auth (JWT `sub`
-   is `request.user_id()`; the JWKS endpoint is `<api-url>/auth/v1/.well-known/jwks.json`,
-   audience `authenticated`) and deploy `powersync/sync-rules.yaml`.
+3. Point the PowerSync instance at the database and deploy
+   `powersync/sync-rules.yaml`. Client auth: the tokens of the
+   `powersync-token` function (JWKS `<api-url>/functions/v1/powersync-token/jwks.json`,
+   audience the PowerSync URL, JWT `sub` is `request.user_id()`). While app
+   versions from before the function are in use, also accept Supabase Auth
+   tokens (JWKS `<api-url>/auth/v1/.well-known/jwks.json`, audience
+   `authenticated`); see [entitlement-setup.md](../docs/entitlement-setup.md).
 
 For the local stack, `powersync/config.local.yaml` does all of this: `dev/up.sh`
 creates the role and storage database and runs the service with it (the
@@ -128,6 +136,10 @@ any of the functions below.
 | `expense` | select, insert, update | delete | |
 | `product_variant`, `customer`, `supplier`, `stock_alert`, `code_conflict` | select, insert, update, delete | | |
 | `stock_movement` | select, insert (not `sale`) | | insert `sale` (`record_sale`) |
+| `shop_entitlement` | | select (own rows) | written by the service role only |
+
+Every write in this table also needs the shop's subscription to be in force
+(see "Subscription entitlement"). Reads do not.
 
 A direct update of `business_profile` still goes through the currency lock
 (see `update_profile`).
@@ -154,6 +166,49 @@ clears it from its sales. The rules are in
   update. The sync rules already keep both cost columns off staff devices.
 - Stock movements: see "Stock ledger" for `created_by` and staff times.
 - Product images: see "Product images".
+
+## Subscription entitlement
+
+A shop syncs and takes changes only while its subscription is in force. The
+rules are in `migrations/20261207000000_shop_entitlement.sql`, and the hosted
+setup in [entitlement-setup.md](../docs/entitlement-setup.md).
+
+- `shop_entitlement` holds one row per subscription: `profile_id` (null for an
+  unused one, which the owner's next `create_shop` takes; one shop per
+  subscription), `owner_user_id`, `status`
+  (`active|grace|on_hold|paused|expired|revoked`), `staff_seats`,
+  `expires_at`, `source` (`play|revenuecat|app_store|manual`),
+  `purchase_token`, `updated_at`. Only the service role writes it; an owner
+  reads their own rows.
+- `private.shop_entitled(profile_id)`: status `active` or `grace` and
+  `expires_at` less than an hour ago or later (`private.entitlement_buffer()`,
+  for a renewal reported late).
+- **Writes.** A member's insert, update or delete through the API on a shop
+  that is not entitled fails with SQLSTATE `PT402` (HTTP 402) and hint
+  `not_entitled`: a trigger (`entitlement_gate`) on every shop table, and a
+  check in `record_sale`, `update_profile`, `create_invite` and `join_shop`.
+  `create_shop` fails the same way without an unused subscription. Not
+  `42501` or a class 22/23 code, which the app treats as refused for good:
+  the change must wait in the device's queue until the subscription is
+  renewed. That is also why it is a trigger, not a row-level security
+  condition: a policy refuses an insert with `42501`, and makes an update or
+  delete match no row. A non-member still gets `42501` from row-level
+  security. The service role and foreign-key actions are not checked.
+  Product image files (Storage) are not gated: Storage reports a policy
+  refusal as one that is final.
+- **Reads** stay member-based, so the owner can always read and export.
+- **Sync.** `public.sync_entitlement()` returns, for the caller only,
+  `{"user_id", "allowed", "not_entitled": [profile ids]}`. `allowed`: the
+  user has a membership in an entitled shop, or no membership at all (a new
+  account can join or create a shop, and a removed staff device syncs its
+  empty shop list). The `powersync-token` function calls it with the
+  caller's own token and issues a PowerSync token (ES256, `aud` = the
+  PowerSync URL, 30 minutes) only when `allowed`; otherwise it answers 402
+  `{"reason": "not_entitled"}`. Sync rules cannot do this: dropping a shop's
+  bucket deletes its rows from the devices.
+- Shops that existed when the migration ran got an active subscription that
+  expires on 2099-12-31 (`source` `manual`,
+  `private.grant_existing_shops_entitlement()`).
 
 ## Client write contract
 
@@ -333,6 +388,9 @@ All are `security definer` and callable by `authenticated` users, e.g.
 SQLSTATEs:
 
 - `42501`: not signed in, or not a member/owner.
+- `PT402` (hint `not_entitled`): the shop's subscription is not in force, or
+  `create_shop` found no unused subscription. Retry after renewal; see
+  "Subscription entitlement".
 - `22023`: bad argument, or an invalid invite.
 - `23514`: currency or decimals changed after the shop was created, or a CHECK failed.
 - `23505`: unique conflict on an id.
@@ -347,6 +405,9 @@ Inserts a `business_profile` row and makes the caller its `owner`.
 - If the caller already owns a shop with this id, the call returns that shop
   and changes nothing, so retries are safe.
 - If another user owns the id, the call fails with `23505`.
+- A new shop takes one of the caller's unused subscriptions
+  (`shop_entitlement` with no `profile_id`). Without one it fails with
+  `PT402`.
 
 ### `record_sale(sale jsonb, items jsonb) returns jsonb`
 
@@ -413,6 +474,8 @@ returns the shop's `profile_id`.
 
 - Case and surrounding spaces in `code` are ignored.
 - An unknown, used or expired code fails with `22023`.
+- A valid code of a shop whose subscription is not in force fails with
+  `PT402`, and the code stays unused.
 - A caller who is already a member of that shop gets the `profile_id` back,
   and the invite is not used up.
 

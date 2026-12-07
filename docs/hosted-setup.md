@@ -114,7 +114,7 @@ Do not create a publication, even where PowerSync's own instructions say to: the
 In the PowerSync dashboard, for the instance of the same environment:
 
 1. **Database connection.** In Supabase, open **Connect** and copy the **Direct connection** string. Do not use a pooler connection: replication does not work through the transaction pooler. Paste it into the PowerSync **URI** field, then set the username to `powersync_role` and the password to the one from step 5. Keep the SSL mode at `verify-full`. Test the connection, then save it.
-2. **Client auth.** Select **Use Supabase Auth**. With Supabase JWT signing keys, leave the JWT secret field empty. The instance must verify tokens against `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` with the audience `authenticated`. If you configure auth by hand, enter these two values. Save and deploy.
+2. **Client auth.** Select **Use Supabase Auth**. With Supabase JWT signing keys, leave the JWT secret field empty. The instance must verify tokens against `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` with the audience `authenticated`. If you configure auth by hand, enter these two values. Save and deploy. Then add the subscription gate's token key and, once every phone runs an app version that uses it, remove the Supabase one: see [entitlement-setup.md](entitlement-setup.md).
 
 Then run the workflow again (step 4). A warning that `bucket_definitions` is deprecated is expected.
 

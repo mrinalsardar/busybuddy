@@ -11,6 +11,10 @@ insert into auth.users (id, email) values
   ('bbbbbbbb-0000-0000-0000-000000000001', 'owner-b@example.com'),
   ('bbbbbbbb-0000-0000-0000-000000000002', 'staff-b@example.com'),
   ('dddddddd-0000-0000-0000-000000000001', 'stranger@example.com');
+-- Unused subscriptions for every account, so create_shop can make shops
+-- (entitlement_test.sql covers create_shop without one).
+insert into shop_entitlement (owner_user_id, status, expires_at, source)
+select u.id, 'active', now() + interval '1 year', 'manual' from auth.users u, generate_series(1, 3);
 
 set local role authenticated;
 
