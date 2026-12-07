@@ -216,7 +216,7 @@ void main() {
     server.reply = (s) => s.path == 'rpc/create_shop' ? (code: 'PT402', status: 402) : null;
 
     await expectLater(upload(), throwsA(isA<NotEntitledException>()));
-    expect(checks, [SubscriptionCheck.lapsed]);
+    expect(checks, isEmpty, reason: 'only a refused token lapses the device');
     expect(await (await DatabaseHelper().database).getAll('SELECT * FROM upload_error'), isEmpty);
     expect(await queueEmpty(), isFalse, reason: 'the shop waits in the queue');
     expect(SupabaseConnector.isPermanentError(const PostgrestException(message: 'm', code: 'PT402')), isFalse);

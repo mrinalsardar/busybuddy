@@ -18,8 +18,8 @@ enum SubscriptionCheck {
   /// A sync token was issued with every shop of the user entitled.
   entitled,
 
-  /// The sync token or an upload was refused because the shop's subscription
-  /// is not in force (`not_entitled`).
+  /// The sync token was refused because no shop of the user has a subscription
+  /// in force (`not_entitled`).
   lapsed,
 }
 
@@ -55,7 +55,8 @@ class NotEntitledException implements Exception {
 /// Network and server errors are rethrown, so PowerSync retries the change
 /// later. A change refused because the shop's subscription is not in force
 /// (SQLSTATE `PT402`, see [isNotEntitledError]) is rethrown as a
-/// [NotEntitledException] and stays queued. A change the server rejects for good (a SQLSTATE the README names,
+/// [NotEntitledException] and stays queued; it does not lapse the device (only a
+/// refused sync token does, since a user may still have another entitled shop). A change the server rejects for good (a SQLSTATE the README names,
 /// see [isPermanentError]) would block every later change, sales included, so
 /// it is recorded in the local `upload_error` table and skipped. A later change
 /// that needs a new row the server refused is recorded there too, without being
@@ -257,10 +258,7 @@ class SupabaseConnector extends PowerSyncBackendConnector {
       try {
         await _uploadOp(database, op, items, 'Bearer $token', ownerId);
       } on PostgrestException catch (e) {
-        if (isNotEntitledError(e)) {
-          onSubscriptionCheck?.call(SubscriptionCheck.lapsed);
-          throw const NotEntitledException();
-        }
+        if (isNotEntitledError(e)) throw const NotEntitledException();
         if (!isPermanentError(e)) rethrow;
         await _requireOwnerToken(ownerId);
         await database.writeTransaction((tx) => _record(tx, unit, code: e.code, message: e.message));

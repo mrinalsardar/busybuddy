@@ -120,12 +120,15 @@ void main() {
       expect(disconnects, 1, reason: 'already stopped');
     });
 
-    test('a change refused at upload does the same', () async {
+    test('a change refused at upload does not lapse the device or stop syncing', () async {
+      server.tokenFunction = (_) => (status: 200, body: {'token': 't', 'expires_at': 2000000000, 'not_entitled': ['other-shop']});
+      await connector.fetchCredentials();
       server.reply = (s) => s.path == 'rpc/create_shop' ? (code: 'PT402', status: 402) : null;
       await expectLater(connector.uploadData(await db()), throwsA(isA<NotEntitledException>()));
       await sync.idle;
-      expect((await license())!.lapsedAt, _t0);
-      expect(disconnects, 1);
+      expect((await license())!.lapsedAt, isNull);
+      expect(disconnects, 0);
+      expect(await (await db()).getNextCrudTransaction(), isNotNull, reason: 'the change stays queued');
     });
 
     test('the next auth event tries again; a token with every shop entitled clears the lapse', () async {

@@ -35,8 +35,8 @@ class OwnerConflict {
 /// is signed out again, so its shop is not uploaded or claimed by an account
 /// (see [mayUseAccount]).
 ///
-/// The server refuses sync and changes for a shop whose subscription is not in
-/// force (see [SupabaseConnector.onSubscriptionCheck]). Then this records the
+/// The server refuses the sync token when no shop of the user has a subscription
+/// in force (see [SupabaseConnector.onSubscriptionCheck]). Then this records the
 /// lapse in the license row ([LicenseStore.markLapsed], which makes the device
 /// read-only, after a grace period on the owner's device) and stops syncing,
 /// so PowerSync does not keep asking. Local data and queued changes stay. The
