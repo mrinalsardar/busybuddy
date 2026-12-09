@@ -421,6 +421,9 @@ class SupabaseAuthRepository implements AuthRepository {
       {String invalid = 'That invite code is not valid. It may be used or expired.'}) async {
     try {
       return await call();
+    } on AuthRetryableFetchException catch (_) {
+      // Offline or the server unreachable: its message is a raw client error.
+      throw const AuthFailure('Could not reach the server. Check your connection.');
     } on AuthException catch (e) {
       throw AuthFailure(e.message);
     } on PostgrestException catch (e) {
