@@ -49,3 +49,8 @@ content_path = "./supabase/templates/confirmation.html"
 # without a token, so the gateway's token check is off.
 [functions.powersync-token]
 verify_jwt = false
+
+# RevenueCat sends no Supabase token: the function checks its own secret
+# (docs/subscription-setup.md).
+[functions.revenuecat-webhook]
+verify_jwt = false
