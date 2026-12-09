@@ -10,6 +10,7 @@ How it works, in short:
 - The owner opens **Settings > License > Monthly subscription** in the app, signs in with their email (a one-time code, no password), and picks a plan. Google Play takes the payment.
 - **RevenueCat** checks the purchase with Google and sends an event to the server's **webhook** (a Supabase Edge Function, `revenuecat-webhook`). The webhook records the subscription in the `shop_entitlement` table.
 - The app waits for that record, then uploads the shop (everything recorded on the phone so far) to the owner's account and starts syncing. Staff can then join with invite codes.
+- A shop that was already on the server before subscriptions has a free placeholder grant (2 staff seats). Buying a subscription replaces it: the shop's seats then follow the tier bought. Without a purchase the placeholder keeps working.
 - When a payment fails or the owner cancels, the webhook records it, and the server stops syncing the shop once the subscription ends. The owner's phone keeps all its data and can still record for 7 days, then becomes read-only until renewed. Staff phones become read-only at once. The server keeps the shop's data for 90 days after the subscription ended.
 
 What you set up, in order:

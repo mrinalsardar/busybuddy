@@ -4,7 +4,7 @@
 -- claim_subscription.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(106);
+select plan(114);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-000000000001', 'owner-o@example.com'),
@@ -466,6 +466,32 @@ set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000001"}';
 select is(claim_subscription('another-local-shop'), jsonb_build_object('status', 'none', 'other_shop', false),
   'no subscription: none');
 select throws_ok($$select claim_subscription('shop-q')$$, '42501', null, 'only the owner can claim for a shop');
+
+-- A shop on the in-force manual grant of the phase-8 backfill. Without a
+-- purchase it stays entitled and keeps the grant; a purchase supersedes it.
+reset role;
+insert into auth.users (id, email) values ('99999999-0000-0000-0000-000000000002', 'owner-r@example.com');
+insert into business_profile (id, name, type) values ('shop-r', 'Shop R', 'general');
+insert into shop_member (profile_id, user_id, role) values ('shop-r', '99999999-0000-0000-0000-000000000002', 'owner');
+insert into shop_entitlement (profile_id, owner_user_id, status, staff_seats, expires_at, source)
+values ('shop-r', '99999999-0000-0000-0000-000000000002', 'active', 2, timestamptz '2099-12-31', 'manual');
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"99999999-0000-0000-0000-000000000002"}';
+select is(claim_subscription('shop-r') ->> 'status', 'manual', 'a manual shop without a purchase: manual');
+select ok(private.shop_entitled('shop-r'), 'and it stays entitled');
+select is((select source from shop_entitlement where profile_id = 'shop-r'), 'manual', 'on its manual grant');
+set local role service_role;
+select is(pg_temp.apply(pg_temp.ev('r1', 'INITIAL_PURCHASE', '99999999-0000-0000-0000-000000000002',
+  now(), jsonb_build_object('product_id', 'busybuddy_shop:team-5',
+    'expiration_at_ms', pg_temp.ms(now() + interval '30 days')))),
+  'applied', 'owner R buys owner + 5');
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"99999999-0000-0000-0000-000000000002"}';
+select is(claim_subscription('shop-r') ->> 'status', 'claimed', 'the purchase supersedes the manual grant');
+select is((select staff_seats from shop_entitlement where profile_id = 'shop-r'), 5, 'the shop''s seats follow the tier');
+select is((select count(*)::int from shop_entitlement where profile_id = 'shop-r' and source = 'manual'), 0,
+  'the manual grant is detached');
+select is(claim_subscription('shop-r') ->> 'status', 'entitled', 'claiming again: entitled, the purchase is kept');
 
 select * from finish();
 rollback;

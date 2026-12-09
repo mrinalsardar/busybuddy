@@ -568,7 +568,13 @@ For the app's subscribe flow. `{"status", "other_shop"}`: `entitled` (the
 shop has a subscription in force), `claimed` (the shop is on the server and
 just took the caller's unused subscription; its old row is kept, unused),
 `ready` (the shop is not on the server yet and the caller has an unused
-subscription, which `create_shop` takes), or `none`. `other_shop`: the caller
+subscription, which `create_shop` takes), `manual` (the shop is on a manual
+grant, e.g. the phase-8 backfill, and the caller has nothing unused: still
+entitled, nothing bought), or `none`. A purchase supersedes a manual grant:
+with an unused subscription, `claimed` also covers a shop on an in-force
+manual row, which is retired (`expired`, `ended_reason` `superseded`) and the
+shop's seats follow the purchased tier. A shop's RevenueCat subscription is
+never superseded. `other_shop`: the caller
 is a member of another shop. A shop that exists and is not the caller's
 fails with `42501`.
 

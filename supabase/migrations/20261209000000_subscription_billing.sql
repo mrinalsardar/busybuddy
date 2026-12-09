@@ -402,8 +402,11 @@ $$;
 
 -- For the app's subscribe flow, before and after the purchase. status:
 -- * entitled: the shop has a subscription in force;
--- * claimed: the shop exists on the server without one, and this call gave
---   it the caller's unused subscription;
+-- * claimed: the shop exists on the server without one (or on the manual
+--   grant of the phase-8 backfill, which a purchase supersedes), and this
+--   call gave it the caller's unused subscription;
+-- * manual: the shop is on a manual grant and the caller has no unused
+--   subscription: still entitled, but nothing is bought yet;
 -- * ready: the shop is not on the server yet and the caller has an unused
 --   subscription, which create_shop takes when the shop uploads;
 -- * none: neither (not bought yet, or the webhook has not arrived).
@@ -421,6 +424,7 @@ declare
   v_other boolean;
   v_unused uuid;
   v_status text;
+  v_manual boolean;
 begin
   if uid is null then
     raise exception 'Not authenticated' using errcode = 'insufficient_privilege';
@@ -440,14 +444,24 @@ begin
       raise exception 'Only the shop owner can subscribe the shop'
         using errcode = 'insufficient_privilege';
     end if;
-    if private.shop_entitled(claim_subscription.profile_id) then
+    select e.source = 'manual' and private.entitlement_in_force(e.status, e.expires_at) into v_manual
+    from shop_entitlement e where e.profile_id = claim_subscription.profile_id;
+    v_manual := coalesce(v_manual, false);
+    if private.shop_entitled(claim_subscription.profile_id) and not v_manual then
       v_status := 'entitled';
     elsif v_unused is not null then
-      -- The shop's old subscription is kept, unused and not in force.
-      update shop_entitlement set profile_id = null where shop_entitlement.profile_id = claim_subscription.profile_id;
+      -- The shop's old subscription (a lapsed one, or the manual grant a
+      -- purchase supersedes) is kept, unused and not in force.
+      update shop_entitlement
+      set profile_id = null,
+          status = case when source = 'manual' then 'expired' else status end,
+          ended_reason = case when source = 'manual' then 'superseded' else ended_reason end
+      where shop_entitlement.profile_id = claim_subscription.profile_id;
       update shop_entitlement set profile_id = claim_subscription.profile_id where id = v_unused;
       perform private.apply_seat_limit(claim_subscription.profile_id);
       v_status := 'claimed';
+    elsif v_manual then
+      v_status := 'manual';
     else
       v_status := 'none';
     end if;

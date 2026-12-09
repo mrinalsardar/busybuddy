@@ -95,11 +95,14 @@ enum ClaimStatus {
   /// subscription, which the shop takes when it uploads.
   ready,
 
+  /// The shop is on a manual grant and nothing is bought yet.
+  manual,
+
   /// No subscription yet: not bought, or the store has not told the server.
   none;
 
   /// The shop has, or will take, a subscription in force.
-  bool get subscribed => this != none;
+  bool get subscribed => this != none && this != manual;
 }
 
 class SubscriptionClaim {
