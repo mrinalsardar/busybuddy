@@ -405,7 +405,7 @@ void main() {
       expect(find.byKey(const Key('licenseOneTime')), findsOneWidget);
       expect(find.textContaining('Not available in this version'), findsOneWidget);
       expect(find.byKey(const Key('licenseSubscription')), findsOneWidget);
-      expect(find.textContaining('Coming soon'), findsOneWidget);
+      expect(find.textContaining('Needs the online version'), findsOneWidget);
     });
 
     testWidgets('an ended trial says so and that the app is read-only', (tester) async {
@@ -414,10 +414,12 @@ void main() {
       expect(find.byKey(const Key('licenseReadOnly')), findsOneWidget);
     });
 
-    testWidgets('a one-time license shows no choices', (tester) async {
+    testWidgets('a one-time license is offered only the move to a subscription', (tester) async {
       await pump(tester, _status(LicenseKind.oneTime, day: 40));
       expect(find.text('One-time license'), findsOneWidget);
-      expect(find.byKey(const Key('licenseSubscription')), findsNothing);
+      expect(find.text('Move to a subscription'), findsOneWidget);
+      expect(find.byKey(const Key('licenseSubscription')), findsOneWidget);
+      expect(find.byKey(const Key('licenseOneTime')), findsNothing);
     });
   });
 }

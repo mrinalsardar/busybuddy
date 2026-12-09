@@ -10,6 +10,8 @@ import 'core/backup/backup_providers.dart';
 import 'core/backup/backup_schedule.dart';
 import 'core/billing/billing.dart';
 import 'core/billing/revenuecat_billing.dart';
+import 'core/billing/revenuecat_subscription_store.dart';
+import 'core/billing/subscription.dart';
 import 'core/db/database_helper.dart';
 import 'core/db/supabase_connector.dart';
 import 'core/images/image_providers.dart';
@@ -33,8 +35,9 @@ const _supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 const _powerSyncUrl = String.fromEnvironment('POWERSYNC_URL');
 
 // RevenueCat's public Android SDK key (starts with `goog_`), for buying the
-// one-time license through Google Play (docs/licensing-setup.md). Without it, or
-// off Android, the license screen shows purchases as not available.
+// one-time license and the monthly subscription through Google Play
+// (docs/licensing-setup.md, docs/subscription-setup.md). Without it, or off
+// Android, the license screen shows purchases as not available.
 const _revenueCatApiKey = String.fromEnvironment('REVENUECAT_API_KEY');
 
 Future<void> main() async {
@@ -59,7 +62,11 @@ Future<void> main() async {
     builder: (_) => ProviderScope(
       overrides: [
         preferencesProvider.overrideWithValue(preferences),
-        if (billing != null) billingRepositoryProvider.overrideWithValue(billing),
+        if (billing != null) ...[
+          billingRepositoryProvider.overrideWithValue(billing),
+          // The subscription is bought into an account: only with a backend.
+          if (backend != null) subscriptionStoreProvider.overrideWithValue(RevenueCatSubscriptionStore()),
+        ],
         if (backend != null) ...[
           authRepositoryProvider.overrideWithValue(backend.auth),
           productImageStoreProvider.overrideWithValue(backend.images),

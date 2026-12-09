@@ -117,6 +117,41 @@ class FakeAuth implements AuthRepository {
   @override
   Future<void> revokeInvite(String profileId, String code) async =>
       openInvites.removeWhere((i) => i.code == code);
+
+  /// The shop's seats, as shop_seats reports them; null: the call fails.
+  ShopSeats? seats = const ShopSeats(staffSeats: 2, staff: 1, invites: 1);
+  final kept = <List<String>>[];
+
+  @override
+  Future<ShopSeats> shopSeats(String profileId) async =>
+      seats ?? (throw const AuthFailure('Could not reach the server. Check your connection.'));
+
+  @override
+  Future<void> chooseStaffToKeep(String profileId, List<String> userIds) async => kept.add(userIds);
+
+  /// What claim_subscription answers, in turn; the last one repeats.
+  var claims = <SubscriptionClaim>[const SubscriptionClaim(ClaimStatus.none)];
+  final claimedFor = <String>[];
+
+  @override
+  Future<SubscriptionClaim> claimSubscription(String profileId) async {
+    claimedFor.add(profileId);
+    return claims.length > 1 ? claims.removeAt(0) : claims.single;
+  }
+
+  /// Subscribe sign-in holds and their ends: 'begin', 'subscribed', 'abandoned'.
+  final holds = <String>[];
+  var resumed = 0;
+
+  @override
+  Future<void> beginSubscribeSignIn() async => holds.add('begin');
+
+  @override
+  Future<void> endSubscribeSignIn({required bool subscribed}) async =>
+      holds.add(subscribed ? 'subscribed' : 'abandoned');
+
+  @override
+  Future<void> resumeSync() async => resumed++;
 }
 
 /// A profile DAO that answers from memory, so widget tests need no database.

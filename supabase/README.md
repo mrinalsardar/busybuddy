@@ -10,6 +10,9 @@ staff can share one shop.
 - `functions/powersync-token/`: the Edge Function that issues PowerSync
   tokens to users whose shop subscription is in force (see "Subscription
   entitlement"), with its Deno tests.
+- `functions/revenuecat-webhook/`: the Edge Function that receives
+  RevenueCat's subscription events and records them in `shop_entitlement`
+  (see "Subscription billing"), with its Deno tests.
 - `../powersync/sync-rules.yaml`: PowerSync sync rules, with buckets per shop.
 
 ## Running locally
@@ -129,14 +132,15 @@ any of the functions below.
 | Table | Members (owner or staff) | Owner only | Functions only |
 |---|---|---|---|
 | `business_profile` | select | update | insert (`create_shop`) |
-| `shop_member` | select | | insert (`create_shop`, `join_shop`), delete (`remove_member`) |
+| `shop_member` | select | | insert (`create_shop`, `join_shop`), delete (`remove_member`), `suspended_at` (seats, see "Subscription billing") |
 | `shop_invite` | | | all (`create_invite`, `join_shop`, `list_invites`, `revoke_invite`) |
 | `product` | select, insert, update | delete, setting `cost_price_minor` | |
 | `sale`, `sale_item` | select | insert, update, delete | insert (`record_sale`, for staff) |
 | `expense` | select, insert, update | delete | |
 | `product_variant`, `customer`, `supplier`, `stock_alert`, `code_conflict` | select, insert, update, delete | | |
 | `stock_movement` | select, insert (not `sale`) | | insert `sale` (`record_sale`) |
-| `shop_entitlement` | | select (own rows) | written by the service role only |
+| `shop_entitlement` | | select (own rows) | written by the service role only (the billing webhook), and `claim_subscription`, `choose_staff_to_keep` |
+| `billing_event` | | | service role only |
 
 Every write in this table also needs the shop's subscription to be in force
 (see "Subscription entitlement"). Reads do not.
@@ -209,6 +213,59 @@ setup in [entitlement-setup.md](../docs/entitlement-setup.md).
 - Shops that existed when the migration ran got an active subscription that
   expires on 2099-12-31 (`source` `manual`,
   `private.grant_existing_shops_entitlement()`).
+
+## Subscription billing
+
+The monthly subscription is sold through Google Play with RevenueCat. The
+rules are in `migrations/20261209000000_subscription_billing.sql`, and the
+store and webhook setup in [subscription-setup.md](../docs/subscription-setup.md).
+
+- **Tiers.** One Play subscription, `busybuddy_shop`, with a monthly base plan
+  per tier: `team-2`, `team-5`, `team-10`, `team-20` (owner + that many
+  staff). RevenueCat names a tier `busybuddy_shop:team-5`, and
+  `private.tier_staff_seats` turns it into `staff_seats`. The RevenueCat
+  entitlement is `shop`.
+- **Webhook.** The `revenuecat-webhook` function checks the `Authorization`
+  header against the secret `REVENUECAT_WEBHOOK_AUTH` and passes the event to
+  `public.apply_revenuecat_event(event jsonb)` (service role only), which
+  returns `{"outcome": "applied" | "duplicate" | "stale" | "ignored: ..."}`.
+  Every event is recorded by id in `billing_event`: a repeated id changes
+  nothing (`duplicate`), and an event older than the last one applied to the
+  subscription (`event_timestamp_ms`) changes nothing (`stale`). The app user
+  id (or an alias) is the owner's Supabase user id; an anonymous RevenueCat
+  user (the one-time license) and other products are ignored. Each owner has
+  one row with `source` `revenuecat`; it stays unused (no `profile_id`) until
+  `create_shop` takes it or `claim_subscription` attaches it.
+- **Event mapping.** A purchase, renewal, uncancellation, extension,
+  temporary grant or reversed refund: `active`, `expires_at` from the event,
+  `staff_seats` from its tier. `PRODUCT_CHANGE` to a larger tier: the new
+  seats at once; to a smaller one: `pending_staff_seats` and `pending_from`
+  (the end of the period), applied by the renewal that bills the smaller tier.
+  `CANCELLATION`: `will_renew` false, still `active` until `expires_at`;
+  with `cancel_reason` `CUSTOMER_SUPPORT` (a refund) `revoked`.
+  `BILLING_ISSUE`: `grace` until the grace period's end (still entitled),
+  else `on_hold`. `EXPIRATION`: `paused`, `on_hold` (`BILLING_ERROR`) or
+  `expired`. `TRANSFER`: the subscription of each account it left ends
+  (`ended_reason` `transfer`); an account it moves back to gets it back.
+- **Retention.** When a subscription stops being in force, `retain_until` is
+  set 90 days after it ended (`private.retention_period()`), and cleared when
+  it is in force again. Nothing deletes data yet.
+- **Seats.** `staff_seats` staff hold a seat; an unused, unexpired invite
+  code holds one too. `create_invite` and `join_shop` refuse with `22023` and
+  hint `seat_limit` when the seats are full (both are called by the app
+  directly, not through its upload queue).
+- **Suspended staff.** `shop_member.suspended_at` marks a staff member with
+  no seat. A suspended member is not a member for row-level security
+  (`private.my_shop_ids()`, `private.is_shop_member()`), for
+  `sync_entitlement` (a user who is only suspended gets a token, like one with
+  no membership) and for the sync rules, so their devices lose the shop as
+  after `remove_member`, and their unsent changes come back refused (`42501`).
+  `private.apply_seat_limit(profile_id)` runs when the seats change and when
+  the owner chooses: the staff the owner chose (`keep_staff`) keep their
+  seats first, then those not suspended, then the longest joined; the others
+  are suspended, and suspended staff within the seats get their seat back
+  (no new invite needed). So a downgrade suspends the most recently joined
+  staff unless the owner chose. A lapse suspends no one.
 
 ## Client write contract
 
@@ -391,7 +448,8 @@ SQLSTATEs:
 - `PT402` (hint `not_entitled`): the shop's subscription is not in force, or
   `create_shop` found no unused subscription. Retry after renewal; see
   "Subscription entitlement".
-- `22023`: bad argument, or an invalid invite.
+- `22023`: bad argument, or an invalid invite. With hint `seat_limit`: every
+  staff seat of the shop's subscription is taken.
 - `23514`: currency or decimals changed after the shop was created, or a CHECK failed.
 - `23505`: unique conflict on an id.
 - `23503`: foreign key, e.g. another shop's product.
@@ -465,7 +523,9 @@ enforces the same lock, so it also holds for direct updates by any role.
 ### `create_invite(profile_id text) returns text`
 
 Owner only. Returns a 10-character single-use code, valid for 7 days. The
-code uses `A-Z` and `2-9` without `0`, `O`, `1` or `I`.
+code uses `A-Z` and `2-9` without `0`, `O`, `1` or `I`. Fails with `22023`
+and hint `seat_limit` when the staff with a seat plus the unused, unexpired
+codes already fill the shop's `staff_seats`.
 
 ### `join_shop(code text) returns text`
 
@@ -476,13 +536,47 @@ returns the shop's `profile_id`.
 - An unknown, used or expired code fails with `22023`.
 - A valid code of a shop whose subscription is not in force fails with
   `PT402`, and the code stays unused.
+- When every staff seat is taken it fails with `22023` and hint `seat_limit`,
+  and the code stays unused. A suspended member who joins again with a code
+  gets their seat back if one is free.
 - A caller who is already a member of that shop gets the `profile_id` back,
   and the invite is not used up.
 
-### `list_members(profile_id text) returns table (user_id, email, role, created_at)`
+### `list_members(profile_id text) returns table (user_id, email, role, created_at, suspended_at)`
 
 Owner only. The shop's members with their sign-in emails, oldest first. The
-synced `shop_member` rows have no emails.
+synced `shop_member` rows have no emails. `suspended_at` is set for staff
+without a seat.
+
+### `shop_seats(profile_id text) returns jsonb`
+
+Owner only. `{"staff_seats", "staff" (with a seat), "suspended", "invites"
+(unused, unexpired), "pending_staff_seats", "pending_from", "keep_staff",
+"status", "expires_at", "will_renew", "product_id"}`, for the Staff screen.
+
+### `choose_staff_to_keep(profile_id text, user_ids uuid[]) returns void`
+
+Owner only. The staff who keep their seats when the seats run short, at most
+the smaller of the current and the pending seats (`22023`, hint
+`seat_limit`, otherwise); every id must be staff of the shop (`22023`).
+Applied at once: a chosen member without a seat gets one, and another gives
+way. Kept for the next downgrade.
+
+### `claim_subscription(profile_id text) returns jsonb`
+
+For the app's subscribe flow. `{"status", "other_shop"}`: `entitled` (the
+shop has a subscription in force), `claimed` (the shop is on the server and
+just took the caller's unused subscription; its old row is kept, unused),
+`ready` (the shop is not on the server yet and the caller has an unused
+subscription, which `create_shop` takes), `manual` (the shop is on a manual
+grant, e.g. the phase-8 backfill, and the caller has nothing unused: still
+entitled, nothing bought), or `none`. A purchase supersedes a manual grant:
+with an unused subscription, `claimed` also covers a shop on an in-force
+manual row, which is retired (`expired`, `ended_reason` `superseded`) and the
+shop's seats follow the purchased tier. A shop's RevenueCat subscription is
+never superseded. `other_shop`: the caller
+is a member of another shop. A shop that exists and is not the caller's
+fails with `42501`.
 
 ### `list_invites(profile_id text) returns table (code, expires_at)`
 

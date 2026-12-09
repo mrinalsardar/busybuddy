@@ -43,6 +43,17 @@ class OwnerConflict {
 /// next auth event (the hourly token refresh, or a restart) tries again, and
 /// a token issued with every shop entitled clears the lapse.
 ///
+/// Subscribing a local device's shop (a trial or one-time device) signs in
+/// before the purchase, while the device may not use an account yet. Such a
+/// session is held ([holdForSubscribe]): it neither claims the local data nor
+/// connects, and is not reported as a usable account. Once the purchase made
+/// the device's license a subscription, [releaseHold] lets the session claim
+/// the data and connect, which uploads the queued changes (the first shop
+/// upload is create_shop, which takes the account's new subscription). The
+/// queue is never cleared on the way: the local rows survive the first sync
+/// only because they were uploaded. [abandonHold] signs the session out and
+/// keeps the local data as it was.
+///
 /// The app never waits for this: it works on the local database, and local
 /// changes queue for upload until the device is signed in and online.
 class SyncSession {
@@ -70,6 +81,8 @@ class SyncSession {
   // Steps run one after another, so a sign-in right after a sign-out connects
   // only once syncing has stopped and the data is cleared.
   var _queue = Future<void>.value();
+
+  var _held = false;
 
   OwnerConflict? _conflict;
   final _conflicts = StreamController<OwnerConflict?>.broadcast();
@@ -133,8 +146,43 @@ class SyncSession {
     await _enqueue(() async => _setConflict(null));
   }
 
+  /// Holds the next sessions for a subscribe flow; see the class docs.
+  void holdForSubscribe() => _held = true;
+
+  /// Whether sessions are held for a subscribe flow.
+  bool get held => _held;
+
+  /// Ends the hold and applies the current session: a device now licensed
+  /// for an account claims its data and connects.
+  Future<void> releaseHold() {
+    _held = false;
+    return _enqueue(() => _apply(_client.auth.currentSession));
+  }
+
+  /// Ends the hold and signs the held session out. The local data and its
+  /// upload queue stay as they were.
+  Future<void> abandonHold() async {
+    if (!_held) return;
+    _held = false;
+    if (_client.auth.currentSession == null) return;
+    try {
+      await _client.auth.signOut();
+    } catch (e) {
+      debugPrint('Sign-out failed: $e');
+    }
+  }
+
+  /// Connects again with the current session if syncing stopped, e.g. after a
+  /// refused sync token and a renewal since.
+  Future<void> resume() => _enqueue(() => _apply(_client.auth.currentSession));
+
   Future<void> _apply(Session? session) async {
     final user = session?.user;
+    if (user != null && _held) {
+      // A subscribe flow's session: nothing is claimed or synced yet.
+      _users.add(null);
+      return;
+    }
     if (user == null) {
       _connected = false;
       _setConflict(null);

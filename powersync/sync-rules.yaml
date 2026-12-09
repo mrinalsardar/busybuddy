@@ -1,7 +1,9 @@
 # PowerSync sync rules for BusyBuddy.
 #
 # One bucket per shop: a device receives every shop its signed-in user is a
-# member of (shop_member), and each synced table's rows for that shop.
+# member of (shop_member), and each synced table's rows for that shop. A
+# suspended member (no staff seat, suspended_at set) is not: their device
+# loses the shop, like a removed member's.
 # Tables are replicated from the `powersync` publication created in
 # supabase/migrations. shop_invite is not synced (reached only through the
 # create_invite / join_shop functions).
@@ -14,7 +16,7 @@
 # tables there too.
 bucket_definitions:
   shop:
-    parameters: select profile_id from shop_member where user_id = request.user_id()
+    parameters: select profile_id from shop_member where user_id = request.user_id() and suspended_at is null
     data:
       - select * from business_profile where id = bucket.profile_id
       # shop_member has a composite primary key; PowerSync needs a text id.
@@ -28,12 +30,12 @@ bucket_definitions:
       - select * from stock_alert where profile_id = bucket.profile_id
       - select * from code_conflict where profile_id = bucket.profile_id
   shop_owner:
-    parameters: select profile_id from shop_member where user_id = request.user_id() and role = 'owner'
+    parameters: select profile_id from shop_member where user_id = request.user_id() and role = 'owner' and suspended_at is null
     data:
       - select * from product where profile_id = bucket.profile_id
       - select * from sale_item where profile_id = bucket.profile_id
   shop_staff:
-    parameters: select profile_id from shop_member where user_id = request.user_id() and role = 'staff'
+    parameters: select profile_id from shop_member where user_id = request.user_id() and role = 'staff' and suspended_at is null
     data:
       - select id, profile_id, name, sku, barcode, price_minor, category, stock_qty, low_stock_threshold, expiry_date, image_path, archived, created_at, updated_at from product where profile_id = bucket.profile_id
       - select id, sale_id, profile_id, product_id, product_name, variant_id, qty, unit_price_minor from sale_item where profile_id = bucket.profile_id

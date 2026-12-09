@@ -6,9 +6,9 @@ Do every step once for `qa`, check it there, then do it for `prd`. Never share a
 
 ## What changes
 
-- **The `shop_entitlement` table** records each shop's subscription: its status (`active`, `grace`, `on_hold`, `paused`, `expired`, `revoked`) and when it expires. Only the service role writes it: later the billing webhook, for now you, with the SQL below. A shop is *entitled* while its status is `active` or `grace` and it has not expired (with one hour of slack).
+- **The `shop_entitlement` table** records each shop's subscription: its status (`active`, `grace`, `on_hold`, `paused`, `expired`, `revoked`) and when it expires. Only the service role writes it: the billing webhook ([subscription-setup.md](subscription-setup.md)), or you, with the SQL below. A shop is *entitled* while its status is `active` or `grace` and it has not expired (with one hour of slack).
 - **Writes:** a member's change to a shop that is not entitled is refused (error code `PT402`). The app keeps the change in its upload queue and sends it again once the subscription is renewed. Reading stays possible, so the owner can always see and export the data.
-- **New shops:** creating a shop on the server needs an unused subscription of the signed-in account (a `shop_entitlement` row with no shop). Until billing exists, give one with the SQL in [Test on qa](#test-on-qa).
+- **New shops:** creating a shop on the server needs an unused subscription of the signed-in account (a `shop_entitlement` row with no shop). A subscription bought in the app gives one ([subscription-setup.md](subscription-setup.md)); for testing without a purchase, give one with the SQL in [Test on qa](#test-on-qa).
 - **Sync:** the app gets its PowerSync token from the new Edge Function `powersync-token` instead of handing PowerSync the Supabase sign-in token. The function refuses the token (HTTP 402, `{"reason": "not_entitled"}`) when every shop of the user has lapsed. A user with no shop at all still gets one, so a new account can join a shop and a removed staff member's device can sync its empty shop list.
 - **Existing shops keep working.** The migration gives every shop that exists when it runs an active subscription that expires on 2099-12-31 (source `manual`). Nothing is locked on deploy. Revoke one by hand if you want to test (below).
 - **On the phone**, when the server refuses the shop's subscription, the app stops syncing (it tries again at the next hourly sign-in refresh or the next start), keeps all its data and queued changes, and shows **No active subscription** on the License screen (Settings, License):
@@ -106,7 +106,7 @@ From now on only the function's tokens work, so a lapsed shop cannot sync. Phone
 
 ## Test on qa
 
-Run these in the **qa** Supabase SQL editor (it runs as `postgres`, which may write `shop_entitlement`; the app and its users never can). This is for testing and support only, not an app feature: later, billing writes these rows.
+Run these in the **qa** Supabase SQL editor (it runs as `postgres`, which may write `shop_entitlement`; the app and its users never can). This is for testing and support only, not an app feature: the billing webhook writes these rows for real purchases.
 
 Find the shop and its owner:
 

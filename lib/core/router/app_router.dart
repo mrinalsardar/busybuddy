@@ -18,6 +18,7 @@ import '../../features/export/screens/export_screen.dart';
 import '../../features/backup/screens/backup_screen.dart';
 import '../../features/backup/screens/restore_screen.dart';
 import '../../features/license/screens/license_screen.dart';
+import '../../features/license/screens/subscribe_screen.dart';
 import '../../features/settings/screens/settings_screen.dart';
 import '../../features/settings/screens/staff_screen.dart';
 import '../../features/sync/screens/rejected_screen.dart';
@@ -69,8 +70,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         final accountMode = ref.read(accountModeProvider);
         // The license is still loading: account mode or not is not known yet.
         if (accountMode == null) return null;
+        // The subscribe screen signs in itself, and stays open while the
+        // device becomes an account (its license is a subscription before the
+        // claimed session is reported).
+        if (flow == AccountFlow.subscribe && on('/settings/license/subscribe')) return null;
         // Only a device without a shop starts a flow (see ProfileTypeScreen).
-        final inFlow = flow != null && profile == null && ref.read(authRepositoryProvider).enabled;
+        final inFlow = flow != null && flow != AccountFlow.subscribe && profile == null &&
+            ref.read(authRepositoryProvider).enabled;
         if (accountMode || inFlow) return on('/login') ? null : '/login';
       }
       if (on('/login')) return '/';
@@ -164,7 +170,13 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
             routes: [
               GoRoute(path: 'staff', builder: (_, _) => const StaffScreen()),
-              GoRoute(path: 'license', builder: (_, _) => const LicenseScreen()),
+              GoRoute(
+                path: 'license',
+                builder: (_, _) => const LicenseScreen(),
+                routes: [
+                  GoRoute(path: 'subscribe', builder: (_, _) => const SubscribeScreen()),
+                ],
+              ),
               GoRoute(path: 'export', builder: (_, _) => const ExportScreen()),
               GoRoute(
                 path: 'backup',

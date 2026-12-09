@@ -118,14 +118,17 @@ class RevenueCatBillingRepository implements BillingRepository {
     return Entitlement(EntitlementState.active, purchaseToken: token == null || token.isEmpty ? null : token);
   }
 
-  static BillingOutcome _outcome(PlatformException e) => switch (PurchasesErrorHelper.getErrorCode(e)) {
-        PurchasesErrorCode.purchaseCancelledError => BillingOutcome.cancelled,
-        PurchasesErrorCode.paymentPendingError => BillingOutcome.pending,
-        PurchasesErrorCode.productAlreadyPurchasedError ||
-        PurchasesErrorCode.receiptAlreadyInUseError => BillingOutcome.alreadyOwned,
-        PurchasesErrorCode.networkError || PurchasesErrorCode.offlineConnectionError => BillingOutcome.networkError,
-        // Google Play Billing is missing or signed out on this phone.
-        PurchasesErrorCode.purchaseNotAllowedError => BillingOutcome.unavailable,
-        _ => BillingOutcome.failed,
-      };
+  static BillingOutcome _outcome(PlatformException e) => billingOutcomeOf(e);
 }
+
+/// What a RevenueCat error means for a purchase.
+BillingOutcome billingOutcomeOf(PlatformException e) => switch (PurchasesErrorHelper.getErrorCode(e)) {
+      PurchasesErrorCode.purchaseCancelledError => BillingOutcome.cancelled,
+      PurchasesErrorCode.paymentPendingError => BillingOutcome.pending,
+      PurchasesErrorCode.productAlreadyPurchasedError ||
+      PurchasesErrorCode.receiptAlreadyInUseError => BillingOutcome.alreadyOwned,
+      PurchasesErrorCode.networkError || PurchasesErrorCode.offlineConnectionError => BillingOutcome.networkError,
+      // Google Play Billing is missing or signed out on this phone.
+      PurchasesErrorCode.purchaseNotAllowedError => BillingOutcome.unavailable,
+      _ => BillingOutcome.failed,
+    };

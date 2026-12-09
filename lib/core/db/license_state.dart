@@ -154,6 +154,14 @@ class LicenseStore {
           'WHERE id = ?',
           [LicenseKind.oneTime.dbName, purchaseToken, toDbTime(verifiedAt), _rowId]);
 
+  /// The owner bought the monthly subscription and the server confirmed the
+  /// shop's entitlement: kind subscription, an account kind, so the device
+  /// syncs from now on. A one-time license's purchase id stays recorded. Does
+  /// nothing without a row, and never changes a staff device.
+  static Future<void> setSubscription(PowerSyncDatabase db) => db.execute(
+      'UPDATE license_state SET kind = ? WHERE id = ? AND kind <> ?',
+      [LicenseKind.subscription.dbName, _rowId, LicenseKind.staff.dbName]);
+
   /// The store reports the one-time license inactive (e.g. refunded): back to
   /// the trial, judged by the first launch as before, so an ended trial is
   /// read-only again. Only changes a one_time row.

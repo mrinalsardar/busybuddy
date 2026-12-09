@@ -366,7 +366,8 @@ void main() {
         expect(find.textContaining('₹999.00'), findsWidgets);
         expect(restore, findsOneWidget);
         expect(find.byKey(const Key('licenseSubscription')), findsOneWidget);
-        expect(find.textContaining('Coming soon'), findsOneWidget);
+        // This build has no backend: the subscription needs one.
+        expect(find.textContaining('Needs the online version'), findsOneWidget);
       });
     }
 
@@ -383,7 +384,7 @@ void main() {
       });
     }
 
-    testWidgets('a signed-in device still sees the subscription as coming soon', (tester) async {
+    testWidgets('a signed-in device still sees the subscription', (tester) async {
       await pump(tester, status(LicenseKind.none, signedIn: true), FakeBilling());
       expect(find.byKey(const Key('licenseSubscription')), findsOneWidget);
     });

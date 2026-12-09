@@ -79,4 +79,5 @@ jobs:
           deno-version: 2.5.6
 
       - run: deno check supabase/functions/powersync-token/index.ts
+      - run: deno check supabase/functions/revenuecat-webhook/index.ts
       - run: deno test --no-lock supabase/functions

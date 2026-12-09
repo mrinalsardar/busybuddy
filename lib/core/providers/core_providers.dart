@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import '../auth/auth_repository.dart';
 import '../db/database_helper.dart';
+import '../db/local_owner.dart';
 import '../db/sync_session.dart';
 import '../dao/business_profile_dao.dart';
 import '../dao/product_dao.dart';
@@ -76,21 +77,25 @@ class OwnerConflictNotifier extends StateNotifier<OwnerConflict?> {
   }
 }
 
-/// A sign-in the user started from onboarding on a device without an
-/// account: to join a shop as staff, or to use an existing account.
-enum AccountFlow { join, signIn }
+/// A sign-in the user started on a device without an account: from
+/// onboarding, to join a shop as staff or to use an existing account; or from
+/// the license screen, to subscribe (the subscribe screen signs in itself).
+enum AccountFlow { join, signIn, subscribe }
 
 /// The account flow in progress, or null. While set, the router keeps a
-/// signed-out device at /login, and after the first sync a [AccountFlow.join]
-/// leads to the invite code screen. Ends on sign-out and once the device has a
-/// shop; the screens end it when the user goes back.
+/// signed-out device at /login (except [AccountFlow.subscribe], whose screen
+/// signs in itself and stays open while the device becomes an account), and
+/// after the first sync a [AccountFlow.join] leads to the invite code screen.
+/// Ends on sign-out and once the device has a shop (not a subscribe flow);
+/// the screens end it when the user goes back.
 final accountFlowProvider = StateNotifierProvider<AccountFlowNotifier, AccountFlow?>((ref) {
   final notifier = AccountFlowNotifier();
   ref.listen<String?>(authProvider, (prev, next) {
     if (prev != null && next == null) notifier.end();
   });
   ref.listen<AsyncValue<BusinessProfile?>>(activeProfileProvider, (_, next) {
-    if (next.value != null) notifier.end();
+    // Subscribing is for a device with a shop; its screen ends that flow.
+    if (next.value != null) notifier.endUnless(AccountFlow.subscribe);
   });
   return notifier;
 });
@@ -101,6 +106,16 @@ class AccountFlowNotifier extends StateNotifier<AccountFlow?> {
   void start(AccountFlow flow) => state = flow;
 
   void end() => state = null;
+
+  /// Ends the flow if it is [flow].
+  void endIf(AccountFlow flow) {
+    if (state == flow) state = null;
+  }
+
+  /// Ends the flow unless it is [flow].
+  void endUnless(AccountFlow flow) {
+    if (state != flow) state = null;
+  }
 }
 
 /// What the app needs to know of the sync with the server.
@@ -125,6 +140,22 @@ final syncStateProvider = StreamProvider<SyncState>((ref) async* {
     yield SyncState(lastSyncedAt: last);
   }
 });
+
+/// How many changes wait in this device's upload queue (PowerSync's `ps_crud`):
+/// each upload that completes lowers it. Shown while a shop moves to the
+/// subscription, whose changes made on this device all upload then. Only
+/// counts; never clears the queue.
+final uploadQueueCountProvider = StreamProvider<int>((ref) async* {
+  final db = await DatabaseHelper().database;
+  yield* db
+      .watch('SELECT COUNT(*) AS n FROM ps_crud', triggerOnTables: const {'ps_crud'})
+      .map((rows) => rows.first['n'] as int);
+});
+
+/// The account that owns the data on this device, if any (see [LocalOwner]).
+/// Refresh it to read it again.
+final localOwnerProvider = FutureProvider<LocalOwner?>(
+    (ref) async => LocalOwner.read(await DatabaseHelper().database));
 
 // ── Active profile ─────────────────────────────────────
 /// Holds the current BusinessProfile once loaded. Null means onboarding needed.
