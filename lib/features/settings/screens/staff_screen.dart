@@ -114,8 +114,8 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
     final limit = seats.keepLimit;
     // Starts from the current choice, else those with a seat now.
     final chosen = <String>{
-      ...(seats.keepStaff.isNotEmpty
-          ? seats.keepStaff
+      ...(seats.keepStaff.any((id) => staff.any((m) => m.userId == id))
+          ? seats.keepStaff.where((id) => staff.any((m) => m.userId == id))
           : staff.where((m) => !m.isSuspended).map((m) => m.userId)),
     }.take(limit).toSet();
     final result = await showDialog<Set<String>>(

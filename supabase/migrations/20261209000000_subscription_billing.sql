@@ -311,7 +311,9 @@ begin
                   and si.used_at is null and si.expires_at > to_db_time(now())),
     'pending_staff_seats', e.pending_staff_seats,
     'pending_from', e.pending_from,
-    'keep_staff', to_jsonb(coalesce(e.keep_staff, '{}')),
+    'keep_staff', to_jsonb(coalesce((select array_agg(m.user_id) from shop_member m
+                                    where m.profile_id = shop_seats.profile_id and m.role = 'staff'
+                                      and m.user_id = any (e.keep_staff)), '{}')),
     'status', e.status,
     'expires_at', e.expires_at,
     'will_renew', e.will_renew,

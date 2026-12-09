@@ -4,7 +4,7 @@
 -- claim_subscription.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(105);
+select plan(106);
 
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-000000000001', 'owner-o@example.com'),
@@ -251,6 +251,8 @@ select ok(not pg_temp.suspended('shop-o', 'cccccccc-0000-0000-0000-000000000002'
 -- A suspended member joins again when a seat is free.
 select lives_ok($$select remove_member('shop-o', 'cccccccc-0000-0000-0000-000000000003')$$,
   'the owner removes staff 3');
+select is(shop_seats('shop-o') -> 'keep_staff', '["cccccccc-0000-0000-0000-000000000002"]'::jsonb,
+  'shop_seats leaves a removed member out of keep_staff');
 insert into t_code values ('o3', create_invite('shop-o'));
 set local request.jwt.claims = '{"sub":"cccccccc-0000-0000-0000-000000000001"}';
 select is(join_shop((select code from t_code where name = 'o3')), 'shop-o',

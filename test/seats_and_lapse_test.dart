@@ -138,6 +138,22 @@ void main() {
       expect(find.text('Saved who keeps a seat'), findsOneWidget);
     });
 
+    testWidgets('a removed member still named in keepStaff does not block saving', (tester) async {
+      auth.members
+        ..clear()
+        ..addAll(staff);
+      auth.seats = ShopSeats(
+          staffSeats: 5, staff: 3, pendingStaffSeats: 2, pendingFrom: DateTime.utc(2027, 1, 9, 12), keepStaff: const ['gone', 's2']);
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('chooseWhoStays')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('keep-s1')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('keepSave')));
+      await settle(tester);
+      expect(auth.kept.single.toSet(), {'s1', 's2'});
+    });
+
     testWidgets('staff without a seat are marked and the owner can swap them in', (tester) async {
       auth.members
         ..clear()
