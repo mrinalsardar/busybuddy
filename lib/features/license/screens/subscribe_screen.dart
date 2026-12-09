@@ -176,8 +176,9 @@ class _SubscribeScreenState extends ConsumerState<SubscribeScreen> {
     }
     final claim = await _auth.claimSubscription(_profileId);
     if (claim.otherShop && !claim.status.subscribed) {
-      return _refuseAccount('$_email already has a shop online. One subscription covers one shop: '
-          'sign in with another email for this shop.');
+      // The account would open its other shop on this phone, not this one.
+      return _refuseAccount('$_email already owns or works in a shop online. One subscription covers one '
+          'shop: sign in with another email for this shop.');
     }
     if (claim.status.subscribed) return _activate();
     if (mounted) setState(() => _step = _Step.choose);

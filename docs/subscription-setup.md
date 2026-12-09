@@ -237,7 +237,7 @@ To see the 7 days pass without waiting, use a `qa` debug build with `--dart-defi
 | *Could not load the plans from Google Play* | The base plans are not active, not imported into RevenueCat, or not in the offering `shop`; or no connection. New products can take a few hours. |
 | *No plans are available right now* | The offering `shop` has no packages whose products are `busybuddy_shop:team-<number>`. |
 | The app stays at *Starting your subscription...*, then offers **Check again** | The webhook did not reach the server: check RevenueCat's webhook delivery log and the function's logs (401: the secret does not match; 503: it is not set; nothing: the URL is wrong). |
-| *... already has a shop online* | One subscription covers one shop. The email belongs to an account that already owns or works in another shop: use another email for this shop. |
+| *... already owns or works in a shop online* | One subscription covers one shop. The email belongs to an account that already owns or works in another shop: use another email for this shop. |
 | *This shop's data belongs to ...* | The phone's data was synced with another account before. Sign in with that account. |
 | A plan shows no seats on the Staff screen | Its base plan ID is not `team-<number>`. |
 | Staff keep access after a smaller plan | The smaller plan starts at the next renewal. Check `pending_staff_seats` and `pending_from` with the query above. |

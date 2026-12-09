@@ -534,7 +534,6 @@ declare
   v_new boolean := false;
   v_seats integer;
   v_old_seats integer;
-  v_old_in_force boolean;
   v_from text;
 begin
   -- The store purchase moved to another RevenueCat user: the subscription of
@@ -590,7 +589,6 @@ begin
     return 'stale';
   end if;
   v_old_seats := r.staff_seats;
-  v_old_in_force := not v_new and private.entitlement_in_force(r.status, r.expires_at);
 
   case
     when v_type in ('INITIAL_PURCHASE', 'RENEWAL', 'UNCANCELLATION', 'SUBSCRIPTION_EXTENDED',

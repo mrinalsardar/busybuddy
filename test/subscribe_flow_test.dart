@@ -311,7 +311,7 @@ void main() {
       await pump(tester);
       await signInWithCode(tester);
       expect(find.byKey(const Key('subscribeError')), findsOneWidget);
-      expect(find.textContaining('already has a shop online'), findsOneWidget);
+      expect(find.textContaining('already owns or works in a shop online'), findsOneWidget);
       expect(auth.holds, ['begin', 'abandoned']);
       expect(store.purchases, isEmpty);
       expect(find.byKey(const Key('subscribeEmail')), findsOneWidget);
