@@ -15,7 +15,7 @@ class AuthFailure implements Exception {
 
 /// A member of a shop, as the owner's staff list shows them.
 class StaffMember {
-  const StaffMember({required this.userId, this.email, required this.role, this.joinedAt});
+  const StaffMember({required this.userId, this.email, required this.role, this.joinedAt, this.suspendedAt});
 
   final String userId;
 
@@ -26,9 +26,90 @@ class StaffMember {
   final String role;
   final DateTime? joinedAt;
 
+  /// When the member lost their seat (a smaller subscription tier took
+  /// effect); null while they have access. A suspended member's devices lose
+  /// the shop, and get it back when a seat is free again.
+  final DateTime? suspendedAt;
+
   bool get isOwner => role == 'owner';
+  bool get isSuspended => suspendedAt != null;
 }
 
+/// The staff seats of a shop's subscription, for the owner's Staff screen.
+class ShopSeats {
+  const ShopSeats({
+    required this.staffSeats,
+    required this.staff,
+    this.suspended = 0,
+    this.invites = 0,
+    this.pendingStaffSeats,
+    this.pendingFrom,
+    this.keepStaff = const [],
+  });
+
+  /// Staff the subscription includes, besides the owner.
+  final int staffSeats;
+
+  /// Staff with a seat.
+  final int staff;
+
+  /// Staff without a seat (suspended).
+  final int suspended;
+
+  /// Unused, unexpired invite codes: each holds a seat.
+  final int invites;
+
+  /// The seats from [pendingFrom], after a downgrade bought for the next
+  /// renewal; null when none is pending.
+  final int? pendingStaffSeats;
+  final DateTime? pendingFrom;
+
+  /// The staff the owner chose to keep when seats run short.
+  final List<String> keepStaff;
+
+  /// Seats held by staff and by unused codes.
+  int get used => staff + invites;
+
+  /// No seat is free for a new invite code.
+  bool get full => used >= staffSeats;
+
+  /// A downgrade is pending that leaves fewer seats than the staff.
+  bool get downgradeShortOfSeats => pendingStaffSeats != null && pendingStaffSeats! < staff;
+
+  /// The owner may choose who keeps a seat: some staff will lose or have lost theirs.
+  bool get mustChoose => downgradeShortOfSeats || suspended > 0;
+
+  /// How many staff can keep a seat: the pending tier's seats, else the current.
+  int get keepLimit => pendingStaffSeats == null || pendingStaffSeats! > staffSeats ? staffSeats : pendingStaffSeats!;
+}
+
+/// What the server says about subscribing a shop (claim_subscription).
+enum ClaimStatus {
+  /// The shop has a subscription in force.
+  entitled,
+
+  /// The shop is on the server and just took the account's unused subscription.
+  claimed,
+
+  /// The shop is not on the server yet; the account has an unused
+  /// subscription, which the shop takes when it uploads.
+  ready,
+
+  /// No subscription yet: not bought, or the store has not told the server.
+  none;
+
+  /// The shop has, or will take, a subscription in force.
+  bool get subscribed => this != none;
+}
+
+class SubscriptionClaim {
+  const SubscriptionClaim(this.status, {this.otherShop = false});
+
+  final ClaimStatus status;
+
+  /// The account is a member of another shop. One shop per subscription.
+  final bool otherShop;
+}
 /// An invite code that can still be used to join the shop.
 class StaffInvite {
   const StaffInvite({required this.code, required this.expiresAt});
@@ -94,6 +175,32 @@ abstract class AuthRepository {
 
   /// Owner only: deletes the unused invite [code] of the shop [profileId].
   Future<void> revokeInvite(String profileId, String code);
+
+  /// Owner only: the staff seats of the shop [profileId].
+  Future<ShopSeats> shopSeats(String profileId);
+
+  /// Owner only: the staff [userIds] keep their seats when the seats run short
+  /// (a smaller tier from the next renewal, or now). Applied at once.
+  Future<void> chooseStaffToKeep(String profileId, List<String> userIds);
+
+  /// Whether the shop [profileId] has, or can take, the signed-in account's
+  /// subscription; attaches an unused one to the account's lapsed shop.
+  Future<SubscriptionClaim> claimSubscription(String profileId);
+
+  /// Starts a sign-in to subscribe this device's shop: the session that
+  /// follows is held, so it neither claims the local data nor syncs, until
+  /// [endSubscribeSignIn].
+  Future<void> beginSubscribeSignIn();
+
+  /// Ends the hold of [beginSubscribeSignIn]. [subscribed]: the device is now
+  /// licensed (see LicenseNotifier.markSubscribed), so the account claims
+  /// the local data and syncs it, uploading the queued changes. Otherwise the
+  /// account is signed out again and the local data stays as it was.
+  Future<void> endSubscribeSignIn({required bool subscribed});
+
+  /// Connects again if syncing stopped, e.g. after the shop's subscription was
+  /// renewed.
+  Future<void> resumeSync();
 }
 
 class LocalAuthRepository implements AuthRepository {
@@ -136,7 +243,24 @@ class LocalAuthRepository implements AuthRepository {
   Future<void> removeMember(String profileId, String userId) async => _unsupported();
   @override
   Future<void> revokeInvite(String profileId, String code) async => _unsupported();
+  @override
+  Future<ShopSeats> shopSeats(String profileId) async => _unsupported();
+  @override
+  Future<void> chooseStaffToKeep(String profileId, List<String> userIds) async => _unsupported();
+  @override
+  Future<SubscriptionClaim> claimSubscription(String profileId) async => _unsupported();
+  @override
+  Future<void> beginSubscribeSignIn() async => _unsupported();
+  @override
+  Future<void> endSubscribeSignIn({required bool subscribed}) async {}
+  @override
+  Future<void> resumeSync() async {}
 }
+
+/// Shown when the server refuses an invite or a join because every staff seat
+/// of the shop's subscription is taken.
+const seatLimitMessage = 'All staff seats of the shop are in use. The shop owner can add seats on the Staff screen, '
+    'or remove a staff member or an unused invite code.';
 
 class SupabaseAuthRepository implements AuthRepository {
   SupabaseAuthRepository(this.client, {required this.sync, Future<void> Function()? clearLocalData})
@@ -228,6 +352,7 @@ class SupabaseAuthRepository implements AuthRepository {
               email: r['email'] as String?,
               role: r['role'] as String,
               joinedAt: DateTime.tryParse(r['created_at'] as String? ?? ''),
+              suspendedAt: DateTime.tryParse(r['suspended_at'] as String? ?? ''),
             ),
         ];
       });
@@ -251,6 +376,45 @@ class SupabaseAuthRepository implements AuthRepository {
       () => client.rpc('revoke_invite', params: {'profile_id': profileId, 'code': code}),
       invalid: 'This code was already used. Remove the staff member instead.');
 
+  @override
+  Future<ShopSeats> shopSeats(String profileId) => _run(() async {
+        final r = await client.rpc('shop_seats', params: {'profile_id': profileId}) as Map<String, dynamic>;
+        int count(String key) => (r[key] as num?)?.toInt() ?? 0;
+        return ShopSeats(
+          staffSeats: count('staff_seats'),
+          staff: count('staff'),
+          suspended: count('suspended'),
+          invites: count('invites'),
+          pendingStaffSeats: (r['pending_staff_seats'] as num?)?.toInt(),
+          pendingFrom: DateTime.tryParse(r['pending_from'] as String? ?? ''),
+          keepStaff: [for (final id in (r['keep_staff'] as List<dynamic>? ?? const [])) id as String],
+        );
+      });
+
+  @override
+  Future<void> chooseStaffToKeep(String profileId, List<String> userIds) => _run(
+      () => client.rpc('choose_staff_to_keep', params: {'profile_id': profileId, 'user_ids': userIds}),
+      invalid: 'Only staff of the shop can be chosen.');
+
+  @override
+  Future<SubscriptionClaim> claimSubscription(String profileId) => _run(() async {
+        final r = await client.rpc('claim_subscription', params: {'profile_id': profileId}) as Map<String, dynamic>;
+        return SubscriptionClaim(
+          ClaimStatus.values.where((s) => s.name == r['status']).firstOrNull ?? ClaimStatus.none,
+          otherShop: r['other_shop'] == true,
+        );
+      });
+
+  @override
+  Future<void> beginSubscribeSignIn() async => sync.holdForSubscribe();
+
+  @override
+  Future<void> endSubscribeSignIn({required bool subscribed}) =>
+      subscribed ? sync.releaseHold() : sync.abandonHold();
+
+  @override
+  Future<void> resumeSync() => sync.resume();
+
   /// Runs [call], turning backend errors into an [AuthFailure]. [invalid] is
   /// the message for a refused argument (`22023`).
   Future<T> _run<T>(Future<T> Function() call,
@@ -260,6 +424,7 @@ class SupabaseAuthRepository implements AuthRepository {
     } on AuthException catch (e) {
       throw AuthFailure(e.message);
     } on PostgrestException catch (e) {
+      if (e.hint == 'seat_limit') throw const AuthFailure(seatLimitMessage);
       throw AuthFailure(switch (e.code) {
         '22023' => invalid,
         '42501' => 'You are not allowed to do that. Sign in again.',

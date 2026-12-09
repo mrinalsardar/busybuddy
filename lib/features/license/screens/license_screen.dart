@@ -11,8 +11,10 @@ import '../../../core/utils/plural.dart';
 import '../license_purchase.dart';
 
 /// The device's license: its kind and, in a trial, the days left. A local
-/// device (see [mayBuyOneTime]) can buy or restore the lifetime license; the
-/// monthly subscription is shown as coming soon.
+/// device (see [mayBuyOneTime]) can buy or restore the lifetime license. The
+/// owner of a shop can subscribe monthly (SubscribeScreen), change the plan, or
+/// renew a lapsed subscription; a staff device whose shop lapsed can only ask
+/// the owner, and check again once renewed.
 class LicenseScreen extends ConsumerWidget {
   const LicenseScreen({super.key, this.backPath = '/settings'});
 
@@ -50,12 +52,39 @@ class LicenseScreen extends ConsumerWidget {
               title: Text(kindLabel(status.kind)),
               subtitle: Text(_summary(status)),
             ),
-            if (status.subscriptionLapsed)
+            if (status.subscriptionLapsed) ...[
               ListTile(
                 key: const Key('licenseLapsed'),
                 leading: Icon(Icons.event_busy_rounded, color: context.colors.error),
                 title: const Text('No active subscription'),
                 subtitle: Text(_lapseSummary(status)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: status.kind == LicenseKind.staff
+                      ? OutlinedButton.icon(
+                          key: const Key('licenseCheckAgain'),
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Check again'),
+                          onPressed: () => _checkAgain(context, ref),
+                        )
+                      : FilledButton.icon(
+                          key: const Key('licenseRenew'),
+                          icon: const Icon(Icons.autorenew_rounded),
+                          label: const Text('Renew subscription'),
+                          onPressed: () => context.go('/settings/license/subscribe'),
+                        ),
+                ),
+              ),
+            ],
+            if (ref.watch(authProvider) != null && (ref.watch(uploadQueueCountProvider).value ?? 0) > 0)
+              ListTile(
+                key: const Key('licenseUploading'),
+                leading: const Icon(Icons.cloud_upload_rounded),
+                title: const Text('Uploading to your account'),
+                subtitle: Text('${countLabel(ref.watch(uploadQueueCountProvider).value!, 'change')} left to upload.'),
               ),
             if (!status.canWrite)
               ListTile(
@@ -75,23 +104,72 @@ class LicenseScreen extends ConsumerWidget {
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => context.go('/settings/export'),
               ),
-            if (status.kind != LicenseKind.staff && status.kind != LicenseKind.oneTime &&
-                status.kind != LicenseKind.subscription) ...[
-              const SizedBox(height: 16),
-              _section(context, 'Choose a license'),
-              if (mayBuyOneTime(status.kind, status.signedIn)) const _LifetimeChoices(),
-              const ListTile(
-                key: Key('licenseSubscription'),
-                enabled: false,
-                leading: Icon(Icons.autorenew_rounded),
-                title: Text('Monthly subscription'),
-                subtitle: Text('Pay monthly, with staff devices. Coming soon: not yet available.'),
+            if (status.kind == LicenseKind.subscription && ref.watch(isOwnerProvider) && !status.subscriptionLapsed)
+              ListTile(
+                key: const Key('licenseChangePlan'),
+                leading: const Icon(Icons.groups_outlined),
+                title: const Text('Change plan'),
+                subtitle: const Text('Add staff seats, or choose fewer from your next renewal.'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.go('/settings/license/subscribe'),
               ),
+            if (status.kind != LicenseKind.staff && status.kind != LicenseKind.subscription) ...[
+              const SizedBox(height: 16),
+              _section(context, status.kind == LicenseKind.oneTime ? 'Move to a subscription' : 'Choose a license'),
+              if (mayBuyOneTime(status.kind, status.signedIn)) const _LifetimeChoices(),
+              _subscriptionChoice(context, ref, status),
             ],
           ],
         ),
       ),
     );
+  }
+
+  /// The monthly subscription: open for the owner of a shop in a build with a
+  /// backend. Before a shop exists (onboarding) it waits for the shop.
+  Widget _subscriptionChoice(BuildContext context, WidgetRef ref, LicenseStatus status) {
+    const title = Text('Monthly subscription');
+    const leading = Icon(Icons.autorenew_rounded);
+    if (!ref.watch(authRepositoryProvider).enabled) {
+      return const ListTile(
+        key: Key('licenseSubscription'),
+        enabled: false,
+        leading: leading,
+        title: title,
+        subtitle: Text('Pay monthly, with staff devices. Needs the online version of the app.'),
+      );
+    }
+    if (ref.watch(activeProfileProvider).value == null || !ref.watch(isOwnerProvider)) {
+      return const ListTile(
+        key: Key('licenseSubscription'),
+        enabled: false,
+        leading: leading,
+        title: title,
+        subtitle: Text('Pay monthly, with staff devices. Create your shop first, then subscribe from '
+            'Settings, License.'),
+      );
+    }
+    return ListTile(
+      key: const Key('licenseSubscription'),
+      leading: leading,
+      title: title,
+      subtitle: Text([
+        'Pay monthly. Your shop syncs to your account, and staff use it on their own phones.',
+        if (status.kind == LicenseKind.oneTime)
+          'As a lifetime license owner you get the owners\' offer where Google Play has one.',
+      ].join(' ')),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => context.go('/settings/license/subscribe'),
+    );
+  }
+
+  /// Staff: asks the server again, e.g. after the owner renewed.
+  static Future<void> _checkAgain(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await ref.read(authRepositoryProvider).resumeSync();
+    await ref.read(licenseProvider.notifier).refresh();
+    messenger.showSnackBar(const SnackBar(
+        content: Text('Checking with the server. If the owner has renewed, this device syncs again shortly.')));
   }
 
   static String _summary(LicenseStatus status) => switch (status.kind) {

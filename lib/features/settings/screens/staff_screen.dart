@@ -10,6 +10,12 @@ import '../../../core/theme/app_colors.dart';
 /// Owner only: who has access to the shop, and the invite codes that can
 /// still be used. The owner removes staff and cancels codes here. Both lists
 /// come from the server, so this needs a connection.
+///
+/// The subscription's staff seats head the list ("2 of 2 seats used"; staff
+/// and unused codes hold seats), with Add seats (the subscription screen). A
+/// smaller tier bought for the next renewal is announced with its date, and
+/// the owner picks who keeps a seat then; staff already without a seat are
+/// marked, and the owner can swap who has one.
 class StaffScreen extends ConsumerStatefulWidget {
   const StaffScreen({super.key});
 
@@ -18,7 +24,7 @@ class StaffScreen extends ConsumerStatefulWidget {
 }
 
 class _StaffScreenState extends ConsumerState<StaffScreen> {
-  ({List<StaffMember> members, List<StaffInvite> invites})? _data;
+  ({List<StaffMember> members, List<StaffInvite> invites, ShopSeats? seats})? _data;
   String? _error;
   var _busy = false;
   String? _loadedFor;
@@ -31,7 +37,13 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
     try {
       final members = await repo.listMembers(profileId);
       final invites = await repo.listInvites(profileId);
-      if (mounted) setState(() => _data = (members: members, invites: invites));
+      ShopSeats? seats;
+      try {
+        seats = await repo.shopSeats(profileId);
+      } on AuthFailure catch (_) {
+        // A server without seats yet: the lists still show.
+      }
+      if (mounted) setState(() => _data = (members: members, invites: invites, seats: seats));
     } on AuthFailure catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -95,6 +107,109 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
     await _change(profileId, () => ref.read(authRepositoryProvider).revokeInvite(profileId, invite.code),
         'Invite code cancelled');
   }
+
+  /// Lets the owner pick up to [ShopSeats.keepLimit] staff who keep a seat.
+  Future<void> _chooseWhoStays(String profileId, List<StaffMember> members, ShopSeats seats) async {
+    final staff = members.where((m) => !m.isOwner).toList();
+    final limit = seats.keepLimit;
+    // Starts from the current choice, else those with a seat now.
+    final chosen = <String>{
+      ...(seats.keepStaff.isNotEmpty
+          ? seats.keepStaff
+          : staff.where((m) => !m.isSuspended).map((m) => m.userId)),
+    }.take(limit).toSet();
+    final result = await showDialog<Set<String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Who keeps a seat?'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                Text('Choose up to ${_seatsLabel(limit)}. The others lose access to the shop until a seat is '
+                    'free again; their data on the shop stays.'),
+                const SizedBox(height: 8),
+                for (final m in staff)
+                  CheckboxListTile(
+                    key: Key('keep-${m.userId}'),
+                    value: chosen.contains(m.userId),
+                    title: Text(m.email ?? 'Unknown account'),
+                    onChanged: !chosen.contains(m.userId) && chosen.length >= limit
+                        ? null
+                        : (v) => setDialogState(() => v == true ? chosen.add(m.userId) : chosen.remove(m.userId)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(
+              key: const Key('keepSave'),
+              onPressed: () => Navigator.pop(ctx, chosen),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    await _change(profileId,
+        () => ref.read(authRepositoryProvider).chooseStaffToKeep(profileId, result.toList()), 'Saved who keeps a seat');
+  }
+
+  static String _seatsLabel(int n) => n == 1 ? '1 staff member' : '$n staff';
+
+  List<Widget> _seatTiles(String profileId, List<StaffMember> members, ShopSeats seats, TextStyle secondary) => [
+        ListTile(
+          key: const Key('seatCounter'),
+          leading: const Icon(Icons.event_seat_outlined),
+          title: Text('${seats.used} of ${seats.staffSeats} ${seats.staffSeats == 1 ? 'seat' : 'seats'} used'),
+          subtitle: Text(
+            [
+              _seatsLabel(seats.staff),
+              if (seats.invites > 0) '${seats.invites} unused ${seats.invites == 1 ? 'code' : 'codes'}',
+              if (seats.suspended > 0) '${seats.suspended} without a seat',
+            ].join(' · '),
+            style: secondary,
+          ),
+          trailing: TextButton(
+            key: const Key('addSeats'),
+            onPressed: _busy ? null : () => context.go('/settings/license/subscribe'),
+            child: const Text('Add seats'),
+          ),
+        ),
+        if (seats.downgradeShortOfSeats)
+          ListTile(
+            key: const Key('downgradeWarning'),
+            leading: Icon(Icons.warning_amber_rounded, color: context.colors.warning),
+            title: Text('From ${seats.pendingFrom == null ? 'your next renewal' : _date.format(seats.pendingFrom!.toLocal())} '
+                'you have ${seats.pendingStaffSeats} ${seats.pendingStaffSeats == 1 ? 'seat' : 'seats'}; '
+                '${_seatsLabel(seats.staff)}'),
+            subtitle: Text(
+                'Choose who stays. Otherwise the most recently joined staff lose access then.', style: secondary),
+          )
+        else if (seats.suspended > 0)
+          ListTile(
+            key: const Key('suspendedNotice'),
+            leading: Icon(Icons.person_off_outlined, color: context.colors.warning),
+            title: Text('${_seatsLabel(seats.suspended)} without a seat'),
+            subtitle: Text('They cannot use the shop. Add seats, or choose who has one.', style: secondary),
+          ),
+        if (seats.mustChoose)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton(
+                key: const Key('chooseWhoStays'),
+                onPressed: _busy ? null : () => _chooseWhoStays(profileId, members, seats),
+                child: const Text('Choose who stays'),
+              ),
+            ),
+          ),
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -165,15 +280,25 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                   style: TextStyle(color: context.colors.error)),
               subtitle: Text('Pull down to try again.', style: secondary),
             ),
+          if (data.seats case final seats?) ...[
+            _section('Seats'),
+            ..._seatTiles(profileId, data.members, seats, secondary),
+            const SizedBox(height: 16),
+          ],
           _section('People with access'),
           for (final m in data.members)
             ListTile(
-              leading: Icon(m.isOwner ? Icons.storefront_rounded : Icons.person_outline_rounded),
+              leading: Icon(m.isOwner
+                  ? Icons.storefront_rounded
+                  : m.isSuspended
+                      ? Icons.person_off_outlined
+                      : Icons.person_outline_rounded),
               title: Text(m.email ?? 'Unknown account'),
               subtitle: Text([
                 m.isOwner ? 'Owner' : 'Staff',
+                if (m.isSuspended) 'no seat, cannot use the shop',
                 if (m.joinedAt case final at?) 'joined ${_date.format(at.toLocal())}',
-              ].join(' · '), style: secondary),
+              ].join(' · '), style: m.isSuspended ? secondary.copyWith(color: context.colors.warning) : secondary),
               trailing: m.isOwner
                   ? null
                   : TextButton(

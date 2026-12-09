@@ -2,6 +2,8 @@
 
 This guide sets up the one-time (lifetime) license, so that a shop owner can buy it in the app after the free trial. It is written for someone who has never set up Google Play billing.
 
+The monthly subscription builds on this guide: after steps 1 to 3, 5 and 6 here, continue with [subscription-setup.md](subscription-setup.md).
+
 How it works, in short:
 
 - The owner pays once through **Google Play**. There is no BusyBuddy account and no sign-in. The purchase belongs to the Google account that is signed in to Google Play on the phone.

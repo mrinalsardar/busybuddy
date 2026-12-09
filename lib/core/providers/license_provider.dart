@@ -258,6 +258,16 @@ class LicenseNotifier extends StateNotifier<AsyncValue<LicenseStatus>> {
         _publish();
       });
 
+  /// The owner's subscription is confirmed by the server: the device becomes
+  /// kind subscription (see [LicenseStore.setSubscription]).
+  Future<void> markSubscribed() => _enqueue(() async {
+        final db = await DatabaseHelper().database;
+        await LicenseStore.load(db, _clock(), signedIn: signedIn());
+        await LicenseStore.setSubscription(db);
+        _stored = await LicenseStore.read(db);
+        _publish();
+      });
+
   /// Records what the store says about the one-time license, after a purchase,
   /// a restore, the startup check or a change the store reported. Returns
   /// whether the device then has the one-time license.
